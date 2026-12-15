@@ -50,6 +50,10 @@
           <span class="sync-dot"></span>
           <span id="syncStatusLabel">ローカル保存</span>
         </button>
+        <button class="icon-pill-btn" id="openShareBtn" title="他の人にURLやQRコードで共有">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          <span>共有</span>
+        </button>
         <button class="icon-pill-btn" id="toggleMobileBtn" title="スマホ画面サイズで表示">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           <span>スマホ</span>
@@ -137,8 +141,13 @@
 
           <div class="form-grid responsive-stack">
             <div class="field full">
-              <label for="cropSearchInput">作物を検索（噴霧式・NFTで育つ厳選品目）</label>
-              <input class="input" id="cropSearchInput" type="text" placeholder="例：フリルアイス、ハンサム、サラダ菜、バジル、ベビーリーフ、小松菜…">
+              <label for="cropSearchInput">作物を検索（ひらがな・カタカナ・漢字どれでもOK）</label>
+              <div class="search-wrap">
+                <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+                <input class="input" id="cropSearchInput" type="text" placeholder="例：こまつな、小松菜、レタス、わさび菜、青梗菜、苺…">
+                <button type="button" class="search-clear-btn" id="layoutSearchClearBtn" aria-label="検索をクリア">×</button>
+              </div>
+              <div class="layout-quick-hits" id="layoutQuickHits"></div>
             </div>
             <div class="field full">
               <label for="layoutCropSelect">栽培したい作物（この段の高さ・適性で自動厳選）</label>
@@ -147,13 +156,22 @@
             <div class="field">
               <label for="layoutModeSelect">配置スタイル</label>
               <select class="select" id="layoutModeSelect">
-                <option value="standard">標準・余裕配置（おすすめ）</option>
-                <option value="dense">高密度・早採り配置（最小株間）</option>
+                <option value="standard">標準・余裕配置（株間×条間おすすめ）</option>
+                <option value="dense">高密度・早採り配置（最小間隔）</option>
+                <option value="custom">株間・条間を自分で指定する</option>
               </select>
             </div>
             <div class="field">
               <label for="layoutQtyInput">希望株数（空欄＝最大自動）</label>
               <input class="input" id="layoutQtyInput" type="number" min="1" max="200" placeholder="自動で最大配置">
+            </div>
+            <div class="field">
+              <label for="layoutPlantSpacingInput">株間・横方向 (cm) <span id="layoutPlantSpacingHint" style="font-weight:400; color:var(--brand-mid);">自動</span></label>
+              <input class="input" id="layoutPlantSpacingInput" type="number" step="1" min="2" max="60" placeholder="自動計算">
+            </div>
+            <div class="field">
+              <label for="layoutRowSpacingInput">条間・縦方向 (cm) <span id="layoutRowSpacingHint" style="font-weight:400; color:var(--brand-mid);">自動</span></label>
+              <input class="input" id="layoutRowSpacingInput" type="number" step="1" min="2" max="60" placeholder="自動計算">
             </div>
             <div class="field">
               <label for="layoutGrowerInput">担当者名</label>
@@ -168,10 +186,10 @@
               </datalist>
             </div>
             <div class="field">
-              <label for="layoutDateType">基準日タイプ</label>
+              <label for="layoutDateType">基準日タイプ（播種日からの栽培日数で自動計算）</label>
               <select class="select" id="layoutDateType">
-                <option value="sow">播種日から計算</option>
-                <option value="transplant">定植日から計算</option>
+                <option value="sow">播種日から計算（育苗＋定植後日数）</option>
+                <option value="transplant">定植日から計算（播種日を逆算）</option>
               </select>
             </div>
             <div class="field full">
@@ -257,14 +275,35 @@
         </div>
 
         <div class="card" style="padding:12px;">
-          <input class="input" id="dbSearchInput" type="search" placeholder="品目名・よみがな・メーカーで検索（例：レタス、フリル、バジル、いちご、小松菜…）">
+          <div class="search-wrap">
+            <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+            <input class="input" id="dbSearchInput" type="text" placeholder="ひらがな・カタカナ・漢字OK（例：こまつな、小松菜、わさび、青梗菜、苺、レタス…）">
+            <button type="button" class="search-clear-btn" id="dbSearchClearBtn" aria-label="検索をクリア">×</button>
+          </div>
+          <div class="quick-keyword-row" id="dbQuickKeywords">
+            <button type="button" class="quick-kw" data-db-kw="レタス">レタス</button>
+            <button type="button" class="quick-kw" data-db-kw="フリル">フリル</button>
+            <button type="button" class="quick-kw" data-db-kw="小松菜">小松菜</button>
+            <button type="button" class="quick-kw" data-db-kw="ほうれん草">ほうれん草</button>
+            <button type="button" class="quick-kw" data-db-kw="わさび菜">わさび菜</button>
+            <button type="button" class="quick-kw" data-db-kw="チンゲン菜">チンゲン菜</button>
+            <button type="button" class="quick-kw" data-db-kw="水菜">水菜</button>
+            <button type="button" class="quick-kw" data-db-kw="バジル">バジル</button>
+            <button type="button" class="quick-kw" data-db-kw="いちご">いちご</button>
+            <button type="button" class="quick-kw" data-db-kw="ベビー">ベビーリーフ</button>
+          </div>
         </div>
 
         <div class="chip-scroll" id="dbFilterChips"></div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div class="catalog-toolbar">
           <span class="muted-text" id="dbResultCount">101件表示</span>
-          <span class="muted-text">タップで詳細・最大配置株数</span>
+          <select class="sort-select" id="dbSortSelect" aria-label="並び替え">
+            <option value="recommended">おすすめ順</option>
+            <option value="fast">収穫が早い順</option>
+            <option value="short">草丈が低い順（高さ余裕）</option>
+            <option value="kana">あいうえお順</option>
+          </select>
         </div>
 
         <div class="crop-grid" id="cropCardGrid"></div>

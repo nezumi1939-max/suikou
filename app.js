@@ -199,15 +199,106 @@
     return { status: 'warn', text: `別系統推奨：${dev.tank_name}（${existingGroups.join('・')}）と適正EC/pHが異なるため、別系統タンク（2段目/3段目の切り替え）がおすすめです。` };
   }
 
-  function computeOptimalPlacement(device, crop, mode, desiredQty) {
-    const occupiedMap = getOccupiedHoleMap(device.id);
-    const occupiedList = Object.values(occupiedMap).map(item => ({
-      row: item.row, col: item.col, spacing: getCropById(item.batch.cropId)?.spacing_cm_min || 12
-    }));
+  // ---------- Japanese Fuzzy Search (Hiragana / Katakana / Kanji / Synonyms) ----------
+  const SEARCH_ALIASES = [
+    ['ほうれんそう', 'ほうれん草', '法蓮草', '菠薐草', 'スピナッチ'],
+    ['こまつな', '小松菜'],
+    ['みずな', '水菜', '京水菜', '京みずな'],
+    ['みつば', '三つ葉', '三葉', '糸三つ葉'],
+    ['しゅんぎく', '春菊', '菊菜'],
+    ['ちんげんさい', '青梗菜', 'チンゲン菜'],
+    ['わさびな', 'わさび菜', '山葵菜', 'ワサビリーフ', 'からし菜', 'マスタード'],
+    ['いちご', '苺', 'ストロベリー'],
+    ['らでぃっしゅ', '二十日大根', 'はつかだいこん', '赤丸'],
+    ['しろな', '大阪しろな', '白菜'],
+    ['みぶな', '壬生菜'],
+    ['せり', '芹', '根せり', '水せり'],
+    ['しそ', '紫蘇', '大葉', 'おおば', '芽じそ', 'むらめ'],
+    ['ぱくちー', '香菜', 'コリアンダー', 'シャンツァイ'],
+    ['ばじる', 'メボウキ', 'バジル'],
+    ['たーさい', '搨菜', 'タアサイ'],
+    ['はだいこん', '葉大根', '大根葉'],
+    ['はにんじん', '葉人参', '葉にんじん', '人参葉'],
+    ['とうみょう', '豆苗', 'えんどう豆', 'エンドウ'],
+    ['かいわれ', '貝割れ', 'かいわれ大根'],
+    ['れたす', '萵苣', 'チシャ', 'ちしゃ', 'サラダ菜', 'サニー', 'フリル', 'バタビア', 'ロメイン'],
+    ['とまと', '蕃茄', 'ミニトマト', 'マイクロトマト', 'レジナ'],
+    ['にんにく', '大蒜', 'ガーリック', '発芽にんにく'],
+    ['おかひじき', '陸鹿尾菜'],
+    ['さんとうさい', '山東菜', 'べか菜'],
+    ['ゆきな', '雪菜', '仙台雪菜'],
+    ['るっこら', 'ロケット', 'セルバチコ'],
+    ['くれそん', 'オランダガラシ'],
+    ['ぱせり', 'パセリ', 'オランダゼリ'],
+    ['ちゃーびる', 'セルフィーユ'],
+    ['ちゃいぶ', '西洋あさつき', 'あさつき'],
+    ['すーぷせろり', 'キンサイ', '葉セロリ', 'セロリ'],
+    ['びおら', 'パンジー', 'エディブルフラワー', '食用花']
+  ];
 
-    const minSpacing = mode === 'dense'
-      ? crop.spacing_cm_min
-      : Math.round(((crop.spacing_cm_min + crop.spacing_cm_max) / 2) * 10) / 10;
+  function normalizeJa(str) {
+    if (!str) return '';
+    return String(str)
+      .normalize('NFKC')
+      .toLowerCase()
+      // Convert Katakana (ァ-ヶ) to Hiragana (ぁ-ゖ)
+      .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+      .replace(/[\s・／/（）()「」\-ー_]/g, '');
+  }
+
+  const NORMALIZED_ALIAS_GROUPS = SEARCH_ALIASES.map(group => group.map(normalizeJa));
+
+  function buildCropSearchText(crop) {
+    if (crop._searchIndex) return crop._searchIndex;
+    const base = normalizeJa([
+      crop.name, crop.kana, crop.category, crop.sub_type,
+      crop.official_class, crop.family, crop.seed_maker_examples,
+      crop.cultivation_tips
+    ].join(' '));
+    let extra = '';
+    for (const grp of NORMALIZED_ALIAS_GROUPS) {
+      if (grp.some(term => term && base.includes(term))) {
+        extra += ' ' + grp.join(' ');
+      }
+    }
+    crop._searchIndex = base + extra;
+    return crop._searchIndex;
+  }
+
+  function matchesCropSearch(crop, rawQuery) {
+    if (!rawQuery || !rawQuery.trim()) return true;
+    const tokens = rawQuery.trim().split(/\s+/).map(normalizeJa).filter(Boolean);
+    if (!tokens.length) return true;
+    const idx = buildCropSearchText(crop);
+    return tokens.every(tok => idx.includes(tok));
+  }
+
+  function getRecommendedSpacing(crop, mode = 'standard') {
+    const pMin = crop.spacing_cm_min || 10;
+    const pMax = crop.spacing_cm_max || pMin;
+    // Plant spacing (株間: horizontal along row) & Row spacing (条間: vertical between rows)
+    if (mode === 'dense') {
+      return {
+        plantSpacingCm: pMin,
+        rowSpacingCm: Math.max(pMin, Math.round((pMin + 1) * 10) / 10)
+      };
+    }
+    const stdPlant = Math.round(((pMin + pMax) / 2) * 10) / 10;
+    const stdRow = Math.round((Math.max(stdPlant, Math.min(pMax + 2, stdPlant + 2))) * 10) / 10;
+    return { plantSpacingCm: stdPlant, rowSpacingCm: stdRow };
+  }
+
+  function computeOptimalPlacement(device, crop, mode, desiredQty, customPlantCm = null, customRowCm = null) {
+    const occupiedMap = getOccupiedHoleMap(device.id);
+    const occupiedList = Object.values(occupiedMap).map(item => {
+      const oc = getCropById(item.batch.cropId);
+      const sp = oc ? getRecommendedSpacing(oc, 'dense') : { plantSpacingCm: 12, rowSpacingCm: 12 };
+      return { row: item.row, col: item.col, plantSpacingCm: sp.plantSpacingCm, rowSpacingCm: sp.rowSpacingCm };
+    });
+
+    const rec = getRecommendedSpacing(crop, mode === 'dense' ? 'dense' : 'standard');
+    const targetPlantCm = (customPlantCm && customPlantCm > 0) ? customPlantCm : rec.plantSpacingCm;
+    const targetRowCm = (customRowCm && customRowCm > 0) ? customRowCm : rec.rowSpacingCm;
 
     const allEmpty = [];
     for (let r = 0; r < device.rows; r++) {
@@ -216,12 +307,25 @@
       }
     }
 
+    function hasClearance(h1, h2, sx, sy) {
+      const p1 = holePositionCm(device, h1.row, h1.col);
+      const p2 = holePositionCm(device, h2.row, h2.col);
+      const dx = Math.abs(p1.x - p2.x);
+      const dy = Math.abs(p1.y - p2.y);
+      const effX = Math.max(1, sx - 0.4);
+      const effY = Math.max(1, sy - 0.4);
+      // Elliptic clearance: horizontal >= 株間, vertical >= 条間, staggered smoothly accounts for both!
+      return ((dx * dx) / (effX * effX) + (dy * dy) / (effY * effY)) >= 0.98;
+    }
+
     function canPlace(cand, placed) {
       for (const occ of occupiedList) {
-        if (distanceCm(device, cand, occ) < ((minSpacing + occ.spacing) / 2) - 0.4) return false;
+        const reqX = (targetPlantCm + occ.plantSpacingCm) / 2;
+        const reqY = (targetRowCm + occ.rowSpacingCm) / 2;
+        if (!hasClearance(cand, occ, reqX, reqY)) return false;
       }
       for (const p of placed) {
-        if (distanceCm(device, cand, p) < minSpacing - 0.4) return false;
+        if (!hasClearance(cand, p, targetPlantCm, targetRowCm)) return false;
       }
       return true;
     }
@@ -231,7 +335,7 @@
         const placed = [];
         const ord = [...allEmpty].sort((a, b) => ((a.row + a.col) % 2) - ((b.row + b.col) % 2) || a.row - b.row || a.col - b.col);
         for (const h of ord) if (canPlace(h, placed)) placed.push(h);
-        return { name: '千鳥配置（互い違い）', holes: placed };
+        return { name: '千鳥配置（株間×条間 最適互い違い）', holes: placed };
       },
       () => {
         const placed = [];
@@ -248,7 +352,7 @@
       () => {
         const placed = [];
         for (const h of allEmpty) if (canPlace(h, placed)) placed.push(h);
-        return { name: '格子間引き配置', holes: placed };
+        return { name: '格子配置（株間×条間 整列）', holes: placed };
       }
     ];
 
@@ -263,25 +367,41 @@
       finalHoles = [...finalHoles].sort((a, b) => a.col - b.col || a.row - b.row).slice(0, desiredQty);
     }
 
-    let actualMinDist = null;
+    let actualMinDist = null, actualMinDx = null, actualMinDy = null;
     for (let i = 0; i < finalHoles.length; i++) {
       for (let j = i + 1; j < finalHoles.length; j++) {
-        const d = distanceCm(device, finalHoles[i], finalHoles[j]);
+        const p1 = holePositionCm(device, finalHoles[i].row, finalHoles[i].col);
+        const p2 = holePositionCm(device, finalHoles[j].row, finalHoles[j].col);
+        const dx = Math.abs(p1.x - p2.x);
+        const dy = Math.abs(p1.y - p2.y);
+        const d = Math.hypot(dx, dy);
         if (actualMinDist === null || d < actualMinDist) actualMinDist = d;
+        if (dy < 0.5 && dx > 0.5 && (actualMinDx === null || dx < actualMinDx)) actualMinDx = dx;
+        if (dx < 0.5 && dy > 0.5 && (actualMinDy === null || dy < actualMinDy)) actualMinDy = dy;
       }
     }
+
+    const colSkip = Math.max(1, Math.ceil((targetPlantCm - 0.4) / Math.max(1, device.pitch_x_cm)));
+    const rowSkip = Math.max(1, Math.ceil((targetRowCm - 0.4) / Math.max(1, device.pitch_y_cm)));
 
     return {
       strategyName: best.name,
       holes: finalHoles,
       maxPossible: best.holes.length,
-      targetSpacingCm: minSpacing,
-      actualMinDistCm: actualMinDist ? Math.round(actualMinDist * 10) / 10 : null
+      targetPlantSpacingCm: targetPlantCm,
+      targetRowSpacingCm: targetRowCm,
+      actualMinDistCm: actualMinDist ? Math.round(actualMinDist * 10) / 10 : null,
+      actualPlantSpacingCm: actualMinDx ? Math.round(actualMinDx * 10) / 10 : null,
+      actualRowSpacingCm: actualMinDy ? Math.round(actualMinDy * 10) / 10 : null,
+      colSkip,
+      rowSkip
     };
   }
 
   function computeEmptyMaxCount(device, crop) {
-    const minSpacing = Math.round(((crop.spacing_cm_min + crop.spacing_cm_max) / 2) * 10) / 10;
+    const rec = getRecommendedSpacing(crop, 'standard');
+    const effX = Math.max(1, rec.plantSpacingCm - 0.4);
+    const effY = Math.max(1, rec.rowSpacingCm - 0.4);
     const all = [];
     for (let r = 0; r < device.rows; r++) {
       for (let c = 0; c < device.cols; c++) all.push({ row: r, col: c });
@@ -289,7 +409,13 @@
     const ordered = [...all].sort((a, b) => ((a.row + a.col) % 2) - ((b.row + b.col) % 2) || a.row - b.row || a.col - b.col);
     const placed = [];
     for (const h of ordered) {
-      if (placed.every(p => distanceCm(device, h, p) >= minSpacing - 0.4)) placed.push(h);
+      const p1 = holePositionCm(device, h.row, h.col);
+      const ok = placed.every(q => {
+        const p2 = holePositionCm(device, q.row, q.col);
+        const dx = Math.abs(p1.x - p2.x), dy = Math.abs(p1.y - p2.y);
+        return ((dx * dx) / (effX * effX) + (dy * dy) / (effY * effY)) >= 0.98;
+      });
+      if (ok) placed.push(h);
     }
     return placed.length;
   }
@@ -868,29 +994,69 @@
     document.getElementById('mapLegend').innerHTML = legendHtml;
   }
 
+  function syncLayoutSpacingHints() {
+    const crop = getCropById(document.getElementById('layoutCropSelect').value);
+    const mode = document.getElementById('layoutModeSelect').value;
+    const pIn = document.getElementById('layoutPlantSpacingInput');
+    const rIn = document.getElementById('layoutRowSpacingInput');
+    if (!crop || !pIn || !rIn) return;
+
+    const rec = getRecommendedSpacing(crop, mode === 'dense' ? 'dense' : 'standard');
+    document.getElementById('layoutPlantSpacingHint').textContent = `目安 ${rec.plantSpacingCm}cm`;
+    document.getElementById('layoutRowSpacingHint').textContent = `目安 ${rec.rowSpacingCm}cm`;
+    if (mode !== 'custom') {
+      pIn.value = '';
+      rIn.value = '';
+      pIn.placeholder = `自動 (${rec.plantSpacingCm}cm)`;
+      rIn.placeholder = `自動 (${rec.rowSpacingCm}cm)`;
+    } else {
+      if (!pIn.value) pIn.value = rec.plantSpacingCm;
+      if (!rIn.value) rIn.value = rec.rowSpacingCm;
+    }
+  }
+
   function populateLayoutCropSelect(searchText = '', preserveCropId = null) {
     const dev = getDeviceById(state.activeDeviceId);
     const sel = document.getElementById('layoutCropSelect');
     const prev = preserveCropId || sel.value || 'lettuce_frill_ice';
-    const q = searchText.trim().toLowerCase();
+    const q = searchText.trim();
+
+    document.getElementById('layoutSearchClearBtn')?.classList.toggle('visible', q.length > 0);
 
     const scored = getAllCrops()
       .map(c => ({ crop: c, evalRes: evaluateDeviceCompatibility(dev, c) }))
       .filter(({ crop, evalRes }) => {
         if (evalRes.suitStatus !== 'ok') return false;
-        if (!q) return true;
-        return crop.name.toLowerCase().includes(q) || (crop.kana || '').toLowerCase().includes(q) ||
-               crop.category.toLowerCase().includes(q) || (crop.seed_maker_examples || '').toLowerCase().includes(q);
+        return matchesCropSearch(crop, q);
       })
       .sort((a, b) => b.evalRes.score - a.evalRes.score || (a.crop.kana || a.crop.name).localeCompare(b.crop.kana || b.crop.name, 'ja'));
 
-    document.getElementById('compatibleCountBadge').textContent = `この段で栽培可 ${scored.length}品目`;
-    sel.innerHTML = scored.map(({ crop, evalRes }) => {
-      const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : '早採り/摘芯';
-      return `<option value="${crop.id}">[${evalRes.suit}・${hMark}] ${crop.name}（草丈${crop.height_cm_min}-${crop.height_cm_max}cm / 株間${crop.spacing_cm_min}-${crop.spacing_cm_max}cm）</option>`;
-    }).join('');
+    document.getElementById('compatibleCountBadge').textContent = q
+      ? `検索ヒット ${scored.length}品目`
+      : `この段で栽培可 ${scored.length}品目`;
+
+    sel.innerHTML = scored.length
+      ? scored.map(({ crop, evalRes }) => {
+          const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : '早採り/摘芯';
+          const rec = getRecommendedSpacing(crop, 'standard');
+          return `<option value="${crop.id}">[${evalRes.suit}・${hMark}] ${crop.name}（株間${rec.plantSpacingCm}×条間${rec.rowSpacingCm}cm / 丈${crop.height_cm_min}-${crop.height_cm_max}cm）</option>`;
+        }).join('')
+      : `<option value="">一致する作物が見つかりませんでした</option>`;
 
     if (scored.some(x => x.crop.id === prev)) sel.value = prev;
+
+    // Show clickable quick hits when searching
+    const hitsEl = document.getElementById('layoutQuickHits');
+    if (hitsEl) {
+      if (q && scored.length > 0) {
+        hitsEl.innerHTML = scored.slice(0, 6).map(({ crop }) => `
+          <button type="button" class="quick-hit-btn ${sel.value === crop.id ? 'active' : ''}" data-pick-layout-crop="${crop.id}">${crop.name}</button>
+        `).join('');
+      } else {
+        hitsEl.innerHTML = '';
+      }
+    }
+    syncLayoutSpacingHints();
   }
 
   function runOptimalProposal() {
@@ -902,6 +1068,8 @@
     const mode = document.getElementById('layoutModeSelect').value;
     const qtyRaw = parseInt(document.getElementById('layoutQtyInput').value, 10);
     const desiredQty = isNaN(qtyRaw) ? null : qtyRaw;
+    const customPlant = parseFloat(document.getElementById('layoutPlantSpacingInput').value);
+    const customRow = parseFloat(document.getElementById('layoutRowSpacingInput').value);
     const grower = (document.getElementById('layoutGrowerInput').value || profile.name || '担当者未設定').trim();
     const dateType = document.getElementById('layoutDateType').value;
     const baseDate = document.getElementById('layoutBaseDate').value || todayISO();
@@ -912,7 +1080,11 @@
       grower,
       compat: evaluateDeviceCompatibility(dev, crop),
       tankCompat: evaluateTankCompatibility(dev.id, crop),
-      placement: computeOptimalPlacement(dev, crop, mode, desiredQty),
+      placement: computeOptimalPlacement(
+        dev, crop, mode, desiredQty,
+        isNaN(customPlant) ? null : customPlant,
+        isNaN(customRow) ? null : customRow
+      ),
       sched: calculateSchedule(crop, baseDate, dateType)
     };
     renderPanelMap();
@@ -936,6 +1108,7 @@
     const estWeightTotal = placement.holes.length * avgWeightG(crop);
     const holeLabelsPreview = placement.holes.slice(0, 14).map(h => holeCoordLabel(h.row, h.col)).join(', ') +
       (placement.holes.length > 14 ? ` …他${placement.holes.length - 14}穴` : '');
+    const avgGrow = Math.round((crop.days_transplant_to_harvest_min + crop.days_transplant_to_harvest_max) / 2);
 
     area.innerHTML = `
       <div class="${boxClass}">
@@ -952,9 +1125,16 @@
 
         <div class="check-list">
           <div class="check-row"><span class="badge ${compat.heightStatus === 'ok' ? 'badge-ok' : 'badge-warn'}">高さ</span><span>${compat.heightText}</span></div>
-          <div class="check-row"><span class="badge badge-ok">株間</span><span>目標株間 ${placement.targetSpacingCm}cm に対し、実際の最短距離 <strong>${placement.actualMinDistCm ?? '-'}cm</strong> で衝突回避（対象穴：${holeLabelsPreview || '空きなし'}）</span></div>
+          <div class="check-row"><span class="badge badge-ok">株間×条間</span><span>
+            設定：<strong>株間(横) ${placement.targetPlantSpacingCm}cm × 条間(縦) ${placement.targetRowSpacingCm}cm</strong>
+            （横${Math.max(0, placement.colSkip - 1)}穴飛ばし・縦${Math.max(0, placement.rowSkip - 1)}行飛ばし目安）<br>
+            実配置：同列株間 <strong>${placement.actualPlantSpacingCm ?? '-'}cm</strong> ／ 列間条間 <strong>${placement.actualRowSpacingCm ?? '-'}cm</strong> ／ 最短斜め <strong>${placement.actualMinDistCm ?? '-'}cm</strong><br>
+            対象穴：${holeLabelsPreview || '空きなし'}
+          </span></div>
           <div class="check-row"><span class="badge ${tankCompat.status === 'ok' ? 'badge-ok' : tankCompat.status === 'warn' ? 'badge-warn' : 'badge-danger'}">タンク</span><span>${tankCompat.text}</span></div>
-          <div class="check-row"><span class="badge badge-info">日程</span><span>播種 <strong>${formatJP(sched.sowDate)}</strong> → 育苗 ${formatJP(sched.seedlingStart)}〜 → 定植 <strong>${formatJP(sched.transplantDate)}</strong> → 収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（見込約${estWeightTotal.toLocaleString()}g）</span></div>
+          <div class="check-row"><span class="badge badge-info">日程計算</span><span>
+            播種 <strong>${formatJP(sched.sowDate)}</strong> ＋ 育苗${crop.days_seedling}日 → 定植 <strong>${formatJP(sched.transplantDate)}</strong> ＋ 生育${crop.days_transplant_to_harvest_min}〜${crop.days_transplant_to_harvest_max}日（中央値${avgGrow}日） → 収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（幅：${formatJP(sched.harvestDateMin)}〜${formatJP(sched.harvestDateMax)}／見込約${estWeightTotal.toLocaleString()}g）
+          </span></div>
         </div>
 
         <div class="muted-text" style="font-size:12px; margin-bottom:10px;">
@@ -1132,7 +1312,10 @@
 
   function renderCropGrid() {
     const all = getAllCrops();
-    const q = (document.getElementById('dbSearchInput').value || '').trim().toLowerCase();
+    const rawQ = (document.getElementById('dbSearchInput').value || '').trim();
+    const sortBy = document.getElementById('dbSortSelect')?.value || 'recommended';
+    document.getElementById('dbSearchClearBtn')?.classList.toggle('visible', rawQ.length > 0);
+
     const aeroDev = getDevices().find(d => d.type === 'aeroponic') || DEFAULT_DEVICES[0];
     const nftDev = getDevices().find(d => d.type === 'nft') || DEFAULT_DEVICES[1];
 
@@ -1154,33 +1337,48 @@
       } else if (dbFilter === 'micro') {
         if (c.category !== 'マイクログリーン・スプラウト') return false;
       }
-
-      if (!q) return true;
-      return c.name.toLowerCase().includes(q) || (c.kana || '').toLowerCase().includes(q) ||
-             c.category.toLowerCase().includes(q) || (c.seed_maker_examples || '').toLowerCase().includes(q) ||
-             (c.cultivation_tips || '').toLowerCase().includes(q);
+      return matchesCropSearch(c, rawQ);
     });
 
-    document.getElementById('dbResultCount').textContent = `${list.length}件表示 / 全${all.length}品目（実物サイズ厳選）`;
+    if (sortBy === 'fast') {
+      list.sort((a, b) => (a.days_total_min || 999) - (b.days_total_min || 999));
+    } else if (sortBy === 'short') {
+      list.sort((a, b) => (a.height_cm_max || 999) - (b.height_cm_max || 999));
+    } else if (sortBy === 'kana') {
+      list.sort((a, b) => (a.kana || a.name).localeCompare(b.kana || b.name, 'ja'));
+    }
+
+    document.getElementById('dbResultCount').textContent = `${list.length}件表示 / 全${all.length}品目`;
+    if (list.length === 0) {
+      document.getElementById('cropCardGrid').innerHTML = `<div class="empty-state" style="grid-column:1/-1;">「${rawQ}」に一致する野菜が見つかりませんでした。別の表記（例：レタス、小松菜、バジル等）を試してみてください。</div>`;
+      return;
+    }
+
     document.getElementById('cropCardGrid').innerHTML = list.map(c => {
       const evAero = evaluateDeviceCompatibility(aeroDev, c);
       const evNft = evaluateDeviceCompatibility(nftDev, c);
+      const rec = getRecommendedSpacing(c, 'standard');
+      const totalAvg = Math.round(((c.days_total_min || 35) + (c.days_total_max || 45)) / 2);
       return `
         <article class="crop-card" data-open-crop="${c.id}">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+          <div class="crop-card-header">
             <div>
-              <div style="font-size:10.5px; color:var(--brand-mid); font-weight:600;">${c.category}${c.isCustom ? '（追加品種）' : ''}</div>
-              <div style="font-size:14px; font-weight:700; margin-top:1px;">${c.name}</div>
+              <div class="crop-card-cat">${c.category}${c.isCustom ? '（追加品種）' : ''}</div>
+              <div class="crop-card-name">${c.name}</div>
+              ${c.seed_maker_examples ? `<div class="crop-card-maker">${c.seed_maker_examples}</div>` : ''}
             </div>
-            <span class="badge ${evAero.heightStatus === 'ok' || evNft.heightStatus === 'ok' ? 'badge-ok' : 'badge-warn'}">${c.height_cm_min}〜${c.height_cm_max}cm</span>
           </div>
-          <div class="crop-meta-grid">
-            <div><span>株間</span><strong>${c.spacing_cm_min}〜${c.spacing_cm_max}cm</strong></div>
-            <div><span>定植〜収穫</span><strong>${c.days_transplant_to_harvest_min}〜${c.days_transplant_to_harvest_max}日</strong></div>
-            <div><span>EC / pH</span><strong>${c.ec_growth_ms}</strong></div>
+          <div class="crop-meta-4">
+            <div><span>草丈</span><strong>${c.height_cm_min}〜${c.height_cm_max}cm</strong></div>
+            <div><span>株間×条間</span><strong>${rec.plantSpacingCm}×${rec.rowSpacingCm}</strong></div>
+            <div><span>播種→収穫</span><strong>約${totalAvg}日</strong></div>
+            <div><span>適正EC</span><strong>${c.ec_growth_ms}</strong></div>
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--ink-muted);">
-            <span>噴霧 ${c.aeroponic_suitability} ・ NFT ${c.nft_suitability}</span>
+          <div class="crop-card-foot">
+            <div class="fit-pills">
+              <span class="fit-pill ${evAero.heightStatus === 'ok' ? '' : 'warn'}">噴霧 ${c.aeroponic_suitability}${evAero.heightStatus === 'ok' ? '' : ' 早採'}</span>
+              <span class="fit-pill ${evNft.heightStatus === 'ok' ? '' : 'warn'}">NFT ${c.nft_suitability}${evNft.heightStatus === 'ok' ? '' : ' 早採'}</span>
+            </div>
             <span>${c.tank_group.split('_')[0]}</span>
           </div>
         </article>
@@ -1727,6 +1925,55 @@
     });
   }
 
+  function openShareModal() {
+    const ac = getActiveConfig();
+    const isWeb = location.protocol === 'https:' || location.protocol === 'http:';
+    const shareUrl = isWeb ? location.href.split('#')[0] : '';
+    const pinLine = ac.accessPin ? `\n学校の合言葉（PIN）：${ac.accessPin}` : '';
+    const inviteText = `【${ac.schoolName} 水耕栽培アプリ SUIKO】\nここから開いて自分の名前を入れるだけで、みんなの栽培状況や最適配置が見られます！\n${shareUrl || '（GitHub PagesのURLをここに貼ってください）'}${pinLine}`;
+    const qrSrc = isWeb ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(shareUrl)}` : '';
+
+    openModal('SHARE APP', '他の人（生徒・先生）に共有する', `
+      ${isWeb ? `
+        <div class="qr-box">
+          <img src="${qrSrc}" alt="共有QRコード">
+          <div class="muted-text" style="font-size:11.5px; margin-top:6px;">スマホのカメラで読み取るとすぐ開けます（印刷してラックに貼るのもおすすめ！）</div>
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>共有URL</label>
+          <input class="input" id="shareUrlInput" readonly value="${shareUrl}">
+        </div>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+          <button class="btn btn-primary btn-block" id="copyShareUrlBtn">URLをコピー</button>
+          <button class="btn btn-soft btn-block" id="copyInviteMsgBtn">LINE案内文をコピー</button>
+        </div>
+      ` : `
+        <div class="proposal-box warn" style="margin-top:0; margin-bottom:12px;">
+          <strong>現在はパソコン内のファイルとして開いています。</strong><br>
+          他の人に共有するには、GitHub Pages で発行された <code>https://〜.github.io/〜/</code> のURLをブラウザで開いた状態で、この「共有」ボタンを押してください（QRコードも自動で出ます！）。
+        </div>
+      `}
+      <div class="card card-muted" style="padding:12px; margin-bottom:0; font-size:12.5px;">
+        <div style="font-weight:700; margin-bottom:6px;">共有された側の使い方（30秒）</div>
+        <ol style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px;">
+          <li>送られたURLをスマホで開く（またはQRコードを読み取る）</li>
+          <li>最初に自分の名前（例：山田さん）${ac.accessPin ? `と合言葉（${ac.accessPin}）` : ''}を入力する</li>
+          <li>Firebaseで全員とリアルタイム同期されるので、そのまま登録・確認OK！</li>
+          <li>iPhoneは「共有→ホーム画面に追加」、Androidは「メニュー→アプリをインストール」でアプリ化できます</li>
+        </ol>
+      </div>
+    `);
+
+    document.getElementById('copyShareUrlBtn')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(shareUrl);
+      showToast('共有URLをコピーしました！LINE等に貼って送れます');
+    });
+    document.getElementById('copyInviteMsgBtn')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(inviteText);
+      showToast('案内メッセージごとコピーしました！');
+    });
+  }
+
   function openSettingsModal() {
     const ac = getActiveConfig();
     const fbPretty = ac.firebase ? JSON.stringify(ac.firebase, null, 2) : '';
@@ -2058,7 +2305,19 @@ function addEventOnce_(cal, title, dateStr) {
       e.currentTarget.classList.toggle('active');
     });
 
+    document.getElementById('openShareBtn').addEventListener('click', openShareModal);
     document.getElementById('openSettingsBtn').addEventListener('click', openSettingsModal);
+    document.getElementById('layoutCropSelect').addEventListener('change', syncLayoutSpacingHints);
+    document.getElementById('layoutModeSelect').addEventListener('change', syncLayoutSpacingHints);
+    document.getElementById('layoutSearchClearBtn').addEventListener('click', () => {
+      document.getElementById('cropSearchInput').value = '';
+      populateLayoutCropSelect('');
+    });
+    document.getElementById('dbSearchClearBtn').addEventListener('click', () => {
+      document.getElementById('dbSearchInput').value = '';
+      renderCropGrid();
+    });
+    document.getElementById('dbSortSelect').addEventListener('change', renderCropGrid);
     document.getElementById('syncStatusPill').addEventListener('click', () => {
       const ac = getActiveConfig();
       if (ac.gasUrl && !window.SuikoCloud?.isConnected()) {
@@ -2180,6 +2439,23 @@ function addEventOnce_(cal, title, dateStr) {
 
       const dbChip = e.target.closest('[data-db-filter]');
       if (dbChip) { dbFilter = dbChip.dataset.dbFilter; renderDbFilters(); renderCropGrid(); return; }
+
+      const dbKw = e.target.closest('[data-db-kw]');
+      if (dbKw) {
+        document.getElementById('dbSearchInput').value = dbKw.dataset.dbKw;
+        dbFilter = 'all';
+        renderDbFilters();
+        renderCropGrid();
+        return;
+      }
+
+      const pickLayout = e.target.closest('[data-pick-layout-crop]');
+      if (pickLayout) {
+        document.getElementById('layoutCropSelect').value = pickLayout.dataset.pickLayoutCrop;
+        syncLayoutSpacingHints();
+        runOptimalProposal();
+        return;
+      }
 
       const growerChip = e.target.closest('[data-schedule-grower]');
       if (growerChip) { scheduleGrowerFilter = growerChip.dataset.scheduleGrower; renderSchedule(); return; }
