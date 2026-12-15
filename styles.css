@@ -1568,3 +1568,91 @@ body.mobile-frame-mode .advice-summary-strip {
   color: var(--ink-muted);
   text-align: center;
 }
+
+/* Visual "At-a-Glance" Advice Zone Selector */
+.advice-zone-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+@media (max-width: 600px) {
+  .advice-zone-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+body.mobile-frame-mode .advice-zone-grid {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.zone-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 11px;
+  padding: 8px 6px;
+  text-align: center;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--ink);
+  transition: all 0.14s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.zone-btn:hover {
+  border-color: var(--brand);
+}
+
+.zone-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(43, 76, 59, 0.2);
+}
+
+.zone-btn-icon {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.zone-btn-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.zone-btn-sub {
+  font-size: 9.5px;
+  opacity: 0.78;
+}
+
+.symptom-grid.visual-list {
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+@media (min-width: 640px) {
+  .symptom-grid.visual-list {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+body.mobile-frame-mode .symptom-grid.visual-list {
+  grid-template-columns: 1fr;
+}
+
+.symptom-look-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.symptom-diag-sub {
+  font-size: 11px;
+  opacity: 0.78;
+  font-weight: 500;
+}

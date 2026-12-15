@@ -346,29 +346,20 @@
           <div class="divider"></div>
 
           <div class="card-title-row" style="margin-bottom:8px;">
-            <h2 class="card-title">ステップ2：症状・異変を選ぶ</h2>
+            <h2 class="card-title">ステップ2：どこがおかしい？（パッと見で選ぶ）</h2>
             <span class="badge badge-neutral" id="adviceSymptomCountBadge">32項目</span>
           </div>
 
-          <div class="search-wrap" style="margin-bottom:8px;">
+          <div class="advice-zone-grid" id="adviceZoneGrid"></div>
+
+          <div class="search-wrap" style="margin-top:10px; margin-bottom:10px;">
             <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-            <input class="input" id="adviceSymptomSearchInput" type="text" placeholder="見た目で検索（例：白い粉、下葉が黄色、葉先枯れ、虫、臭い、根、糸、穴…）">
+            <input class="input" id="adviceSymptomSearchInput" type="text" placeholder="見た目で直接さがす（例：白い粉、黄色、枯れ、虫、臭い、根、糸、穴…）">
             <button type="button" class="search-clear-btn" id="adviceSymptomClearBtn" aria-label="症状検索をクリア">×</button>
           </div>
 
-          <div class="quick-keyword-row" id="adviceQuickWords" style="margin-top:0; margin-bottom:10px;">
-            <button type="button" class="quick-kw" data-advice-kw="新葉">新葉の異変</button>
-            <button type="button" class="quick-kw" data-advice-kw="下葉">下葉の異変</button>
-            <button type="button" class="quick-kw" data-advice-kw="黄色">黄色い</button>
-            <button type="button" class="quick-kw" data-advice-kw="白い">白い粉・カビ</button>
-            <button type="button" class="quick-kw" data-advice-kw="茶色">茶色・枯れ</button>
-            <button type="button" class="quick-kw" data-advice-kw="根">根・水温</button>
-            <button type="button" class="quick-kw" data-advice-kw="虫">虫・食害</button>
-            <button type="button" class="quick-kw" data-advice-kw="臭い">悪臭・腐敗</button>
-          </div>
-
-          <div class="chip-scroll" id="adviceCategoryChips"></div>
-          <div class="symptom-grid" id="symptomGrid"></div>
+          <div class="chip-scroll" id="adviceCategoryChips" style="margin-bottom:8px;"></div>
+          <div class="symptom-grid visual-list" id="symptomGrid"></div>
 
           <div id="adviceOutput"></div>
         </div>

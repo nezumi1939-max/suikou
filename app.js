@@ -689,7 +689,7 @@
   let highlightedBatchId = null;
   let dbFilter = 'all';
   let scheduleGrowerFilter = 'all';
-  let adviceCategory = 'all';
+  let adviceCategory = 'zone_new_leaf';
   let selectedSymptom = 'def_ca';
 
   function getOccupiedHoleMap(deviceId) {
@@ -1076,7 +1076,7 @@
 
     sel.innerHTML = scored.length
       ? scored.map(({ crop, evalRes }) => {
-          const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : (isPinchableHerb(c) ? '早採り/摘芯' : '早採り推奨');
+          const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : (isPinchableHerb(crop) ? '早採り/摘芯' : '早採り推奨');
           const rec = getRecommendedSpacing(crop, 'standard');
           return `<option value="${crop.id}">[${evalRes.suit}・${hMark}] ${crop.name}（株間${rec.plantSpacingCm}×条間${rec.rowSpacingCm}cm / 丈${crop.height_cm_min}-${crop.height_cm_max}cm）</option>`;
         }).join('')
@@ -2255,41 +2255,105 @@
     });
   }
 
-  function renderSymptomGrid() {
+  const ADVICE_ZONES = [
+    { id: 'zone_new_leaf', icon: '🌱', title: '新葉・中心', sub: '枯れ・黄化・縮れ' },
+    { id: 'zone_old_leaf', icon: '🍂', title: '古い葉・下葉', sub: '黄化・フチ焼け・紫' },
+    { id: 'zone_mold_pest', icon: '🔍', title: 'カビ・虫・穴', sub: '白粉・斑点・食害' },
+    { id: 'zone_root_water', icon: '💧', title: '根・株元・水', sub: '根腐れ・悪臭・藻' },
+    { id: 'zone_growth', icon: '📏', title: '育ち方・発芽', sub: '徒長・花芽・基本' }
+  ];
+
+  const SYMPTOM_VISUAL = {
+    def_ca:          { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉の先・フチが茶色く枯れた' },
+    def_fe:          { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉の“筋だけ緑”で間が黄色〜白い' },
+    def_b:           { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉が縮れて奇形・芯の伸びが止まった' },
+    env_height:      { zone: 'zone_new_leaf',  icon: '💡', look: 'LED直下の葉だけ白・茶色に焼けた' },
+    env_bolting:     { zone: 'zone_new_leaf',  icon: '🌼', look: '中心から太い茎・花芽が急に伸びた' },
+    def_n:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉が“丸ごと均一”に黄色くなった' },
+    def_mg:          { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉の“筋だけ緑”で間が黄色い' },
+    def_k:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉の“フチだけ”茶色く焼けた' },
+    def_p:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉や茎が暗緑〜紫色っぽい' },
+    ex_b:            { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉のフチが黄色く内側へ巻く' },
+    ex_k:            { zone: 'zone_old_leaf',  icon: '🍂', look: 'チップバーンと下葉黄化が同時に続く' },
+    dis_powdery:     { zone: 'zone_mold_pest', icon: '🍄', look: '葉の“表”に小麦粉みたいな白い粉' },
+    dis_downy:       { zone: 'zone_mold_pest', icon: '🍄', look: '葉表に角ばった黄斑＋葉裏に白いカビ' },
+    dis_botrytis:    { zone: 'zone_mold_pest', icon: '🍄', look: '弱った下葉や傷口に灰色のふわふわカビ' },
+    dis_anthracnose: { zone: 'zone_mold_pest', icon: '🍓', look: 'いちごの葉柄・ランナーに黒いくぼみ斑' },
+    pest_aphid:      { zone: 'zone_mold_pest', icon: '🐛', look: '新芽・葉裏に小さな虫がびっしり・ベタつく' },
+    pest_mite:       { zone: 'zone_mold_pest', icon: '🕷️', look: '葉に白いカスリ斑点・極細のクモの糸' },
+    pest_thrips:     { zone: 'zone_mold_pest', icon: '🐛', look: '葉や花に銀白色のカスリ傷＋黒い微小な糞' },
+    pest_whitefly:   { zone: 'zone_mold_pest', icon: '🦋', look: '葉を揺らすと白い小虫がフワッと飛ぶ' },
+    pest_gnat:       { zone: 'zone_mold_pest', icon: '🪰', look: 'スポンジや穴の周りを黒いコバエが飛ぶ' },
+    pest_leafminer:  { zone: 'zone_mold_pest', icon: '〰️', look: '葉に絵を描いたような白いクネクネ線' },
+    pest_dbm:        { zone: 'zone_mold_pest', icon: '🐛', look: 'アブラナ科の葉に透ける窓・穴あき食害' },
+    dis_pythium:     { zone: 'zone_root_water',icon: '💧', look: '根が茶〜黒くぬめり・日中に株が萎れる' },
+    dis_softrot:     { zone: 'zone_root_water',icon: '💧', look: '株元がドロドロ溶けて強い悪臭がする' },
+    dis_algae:       { zone: 'zone_root_water',icon: '🟢', look: 'スポンジや穴・タンクが緑〜茶色にぬめる' },
+    ex_ec:           { zone: 'zone_root_water',icon: '💧', look: '水はあるのに萎れる・葉が濃緑すぎる' },
+    ph_lock:         { zone: 'zone_root_water',icon: '🧪', look: '肥料はあるのに欠乏症が出る（pH異常）' },
+    env_hardware:    { zone: 'zone_root_water',icon: '⚙️', look: '一部の区画だけ急に萎れる・水や霧が出ない' },
+    env_leggy:       { zone: 'zone_growth',    icon: '📏', look: '茎がひょろひょろ間延びして倒れやすい' },
+    ex_n:            { zone: 'zone_growth',    icon: '📏', look: '葉が暗緑色で柔らかく茂りすぎる' },
+    env_germ:        { zone: 'zone_growth',    icon: '🌰', look: '種をまいたのに発芽しない・揃わない' },
+    env_stage_guide: { zone: 'zone_growth',    icon: '📘', look: 'この野菜の基本の育て方（播種〜収穫）' }
+  };
+
+  function renderSymptomGrid(shouldScrollToAnswer = false) {
     const c = getCropById(document.getElementById('adviceCropSelect')?.value || BASE_CROPS[0].id);
     const rawSymQ = (document.getElementById('adviceSymptomSearchInput')?.value || '').trim();
     document.getElementById('adviceSymptomClearBtn')?.classList.toggle('visible', rawSymQ.length > 0);
     const tokens = rawSymQ ? rawSymQ.split(/\s+/).map(normalizeJa).filter(Boolean) : [];
 
-    // Category chips with live counts
-    const priorityCount = DIAGNOSIS_CASES.filter(d => isCaseRelevantToCrop(d, c)).length;
-    const catChipsEl = document.getElementById('adviceCategoryChips');
-    if (catChipsEl) {
-      catChipsEl.innerHTML = ADVICE_CATEGORIES.map(cat => {
-        let cnt = DIAGNOSIS_CASES.length;
-        if (cat.id === 'priority') cnt = priorityCount;
-        else if (cat.id !== 'all') cnt = DIAGNOSIS_CASES.filter(d => d.cat === cat.id).length;
-        return `<button class="filter-chip ${adviceCategory === cat.id ? 'active' : ''}" data-advice-cat="${cat.id}">${cat.label} (${cnt})</button>`;
+    // 5 Big Visual Body-Part Zone Buttons
+    const zoneGridEl = document.getElementById('adviceZoneGrid');
+    if (zoneGridEl) {
+      zoneGridEl.innerHTML = ADVICE_ZONES.map(z => {
+        const active = !tokens.length && adviceCategory === z.id;
+        return `
+          <button type="button" class="zone-btn ${active ? 'active' : ''}" data-advice-cat="${z.id}">
+            <span class="zone-btn-icon">${z.icon}</span>
+            <span class="zone-btn-title">${z.title}</span>
+            <span class="zone-btn-sub">${z.sub}</span>
+          </button>
+        `;
       }).join('');
     }
 
+    // Secondary filter chips (priority / all / quick categories)
+    const priorityCount = DIAGNOSIS_CASES.filter(d => isCaseRelevantToCrop(d, c)).length;
+    const catChipsEl = document.getElementById('adviceCategoryChips');
+    if (catChipsEl) {
+      const extraChips = [
+        { id: 'priority', label: `⚠️ ${c ? c.name.slice(0, 8) : 'この野菜'}で要注意 (${priorityCount})` },
+        { id: 'all', label: `すべて一覧 (${DIAGNOSIS_CASES.length})` },
+        { id: 'deficiency', label: '欠乏症(7)' },
+        { id: 'excess', label: '過剰・EC/pH(5)' },
+        { id: 'disease', label: '病害・藻(7)' },
+        { id: 'pest', label: '害虫(7)' }
+      ];
+      catChipsEl.innerHTML = extraChips.map(cat =>
+        `<button type="button" class="filter-chip ${!tokens.length && adviceCategory === cat.id ? 'active' : ''}" data-advice-cat="${cat.id}">${cat.label}</button>`
+      ).join('');
+    }
+
     let list = DIAGNOSIS_CASES.filter(d => {
-      if (adviceCategory === 'priority' && !isCaseRelevantToCrop(d, c)) return false;
-      if (adviceCategory !== 'all' && adviceCategory !== 'priority' && d.cat !== adviceCategory) return false;
+      const vis = SYMPTOM_VISUAL[d.id] || { zone: 'zone_growth', icon: '•', look: d.title };
       if (tokens.length) {
-        const hay = normalizeJa(`${d.title} ${d.sub} ${d.part} ${d.keywords} ${d.mechanism} ${d.checks.join(' ')}`);
-        if (!tokens.every(tok => hay.includes(tok))) return false;
+        const hay = normalizeJa(`${vis.look} ${d.title} ${d.sub} ${d.part} ${d.keywords} ${d.mechanism} ${d.checks.join(' ')}`);
+        return tokens.every(tok => hay.includes(tok));
       }
+      if (adviceCategory.startsWith('zone_')) return vis.zone === adviceCategory;
+      if (adviceCategory === 'priority') return isCaseRelevantToCrop(d, c);
+      if (adviceCategory !== 'all') return d.cat === adviceCategory;
       return true;
     });
 
-    // Prioritize crop-relevant items slightly within 'all' when no search filter is active
-    if (adviceCategory === 'all' && !tokens.length && c) {
+    if (c) {
       list = [...list].sort((a, b) => (isCaseRelevantToCrop(b, c) ? 1 : 0) - (isCaseRelevantToCrop(a, c) ? 1 : 0));
     }
 
     const countBadge = document.getElementById('adviceSymptomCountBadge');
-    if (countBadge) countBadge.textContent = `${list.length} / ${DIAGNOSIS_CASES.length}項目`;
+    if (countBadge) countBadge.textContent = `${list.length}項目表示`;
 
     if (list.length && !list.some(d => d.id === selectedSymptom)) {
       selectedSymptom = list[0].id;
@@ -2303,21 +2367,25 @@
     }
 
     grid.innerHTML = list.map(d => {
+      const vis = SYMPTOM_VISUAL[d.id] || { icon: '•', look: d.title };
       const rel = isCaseRelevantToCrop(d, c);
       return `
-        <button class="symptom-btn ${selectedSymptom === d.id ? 'active' : ''}" data-symptom="${d.id}">
+        <button type="button" class="symptom-btn ${selectedSymptom === d.id ? 'active' : ''}" data-symptom="${d.id}">
           <div class="symptom-btn-meta">
             <span class="sym-tag ${d.cat}">${CAT_LABELS[d.cat] || ''}</span>
             ${rel ? `<span class="sym-tag priority">この野菜で要注意</span>` : ''}
           </div>
-          <span>${d.title}</span>
-          <small>${d.sub}</small>
+          <span class="symptom-look-title">${vis.icon} ${vis.look}</span>
+          <span class="symptom-diag-sub">診断名：${d.title}</span>
         </button>
       `;
     }).join('');
 
     renderAdviceCropSummary();
     renderAdviceOutput();
+    if (shouldScrollToAnswer) {
+      document.getElementById('adviceOutput')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
   }
 
   function renderAdviceOutput() {
@@ -3413,10 +3481,15 @@ function addEventOnce_(cal, title, dateStr) {
       if (growerChip) { scheduleGrowerFilter = growerChip.dataset.scheduleGrower; renderSchedule(); return; }
 
       const symBtn = e.target.closest('[data-symptom]');
-      if (symBtn) { selectedSymptom = symBtn.dataset.symptom; renderSymptomGrid(); return; }
+      if (symBtn) { selectedSymptom = symBtn.dataset.symptom; renderSymptomGrid(true); return; }
 
       const adviceCatBtn = e.target.closest('[data-advice-cat]');
-      if (adviceCatBtn) { adviceCategory = adviceCatBtn.dataset.adviceCat; renderSymptomGrid(); return; }
+      if (adviceCatBtn) {
+        document.getElementById('adviceSymptomSearchInput').value = '';
+        adviceCategory = adviceCatBtn.dataset.adviceCat;
+        renderSymptomGrid();
+        return;
+      }
 
       const adviceKwBtn = e.target.closest('[data-advice-kw]');
       if (adviceKwBtn) {
