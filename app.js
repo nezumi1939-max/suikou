@@ -444,12 +444,33 @@
     return placed.length;
   }
 
+  // 育苗移植（播種箱 → 深さのある育苗箱へ移し替え）の日数目安：
+  // ウレタン底から主根・側根が出て、子葉の間から本葉が顔を出す（本葉0.5〜1枚期）タイミング
+  function getNurseryTransplantDays(crop) {
+    const daysSeedling = crop?.days_seedling || 0;
+    if (daysSeedling <= 0) return 0; // マイクログリーン等の直まき品目
+    const [germMin, germMax] = parseRange(crop.days_germination);
+    const germAvg = germMax > 0 ? (germMin + germMax) / 2 : 3;
+    const fam = crop.family || '';
+    let afterGerm = 6.5; // キク科（レタス類）等：発芽約3日 + 6.5日 ≒ 約10日
+    if (fam.includes('アブラナ科')) afterGerm = 4.5; // 小松菜・水菜等：初期生育が早い（約7〜8日）
+    else if (fam.includes('ヒユ科')) afterGerm = 4.5; // ほうれん草等：直根が早く伸びる（約10日）
+    else if (fam.includes('シソ科')) afterGerm = 6.5; // バジル等（約11〜12日）
+    else if (fam.includes('セリ科')) afterGerm = 5.5; // パクチー・パセリ等（約14〜16日）
+    else if (fam.includes('ナス科')) afterGerm = 7.5; // 矮性ミニトマト等（約13〜14日）
+    const est = Math.round(germAvg + afterGerm);
+    const minDays = Math.min(daysSeedling - 3, Math.max(5, Math.round(daysSeedling * 0.45)));
+    const maxDays = Math.max(minDays, Math.min(daysSeedling - 3, Math.round(daysSeedling * 0.7)));
+    return Math.max(minDays, Math.min(maxDays, est));
+  }
+
   function calculateSchedule(crop, baseDate, dateType) {
     const daysSeedling = crop.days_seedling || 0;
+    const daysNursery = getNurseryTransplantDays(crop);
     const daysGrowAvg = Math.round((crop.days_transplant_to_harvest_min + crop.days_transplant_to_harvest_max) / 2);
     const transplantDate = dateType === 'transplant' ? baseDate : addDays(baseDate, daysSeedling);
     const sowDate = dateType === 'transplant' ? addDays(baseDate, -daysSeedling) : baseDate;
-    const seedlingStart = addDays(sowDate, Math.min(4, Math.max(2, Math.floor(daysSeedling / 4))));
+    const seedlingStart = daysNursery > 0 ? addDays(sowDate, daysNursery) : sowDate;
     return {
       sowDate,
       seedlingStart,
@@ -462,8 +483,11 @@
 
   function getBatchStage(batch) {
     const today = todayISO();
+    if (batch.seedlingStart && batch.seedlingStart !== batch.sowDate && today < batch.seedlingStart) {
+      return { key: 'sowing', label: '播種箱（発芽中）', badgeClass: 'badge-info', detail: `育苗移植まであと ${diffDays(today, batch.seedlingStart)}日` };
+    }
     if (today < batch.transplantDate) {
-      return { key: 'seedling', label: '育苗中', badgeClass: 'badge-info', detail: `定植まであと ${diffDays(today, batch.transplantDate)}日` };
+      return { key: 'seedling', label: '育苗箱（移植済）', badgeClass: 'badge-info', detail: `定植まであと ${diffDays(today, batch.transplantDate)}日` };
     }
     const daysToHarv = diffDays(today, batch.harvestDate);
     if (daysToHarv <= 0) {
@@ -848,9 +872,20 @@
       const crop = getCropById(b.cropId);
       const dev = getDeviceById(b.deviceId);
       if (!crop || !dev) continue;
+      const dNursery = b.seedlingStart && b.seedlingStart !== b.sowDate ? diffDays(today, b.seedlingStart) : null;
       const dTrans = diffDays(today, b.transplantDate);
       const dHarv = diffDays(today, b.harvestDate);
 
+      if (dNursery !== null && dNursery >= -1 && dNursery <= 5) {
+        tasks.push({
+          priority: dNursery <= 0 ? 1 : 2,
+          badge: dNursery <= 0 ? '育苗移植の時期' : `移植あと${dNursery}日`,
+          badgeClass: 'badge-info',
+          title: `【育苗移植】${crop.name}（${b.holes.length}株）を播種箱→育苗箱へ`,
+          sub: `${b.grower} ・ 播種 ${formatJP(b.sowDate)} → 育苗移植 ${formatJP(b.seedlingStart)}（ウレタン底から主根・側根が出て本葉が覗いたら育苗箱へ）`,
+          batchId: b.id
+        });
+      }
       if (dHarv <= 7) {
         tasks.push({
           priority: dHarv <= 0 ? 1 : 2,
@@ -861,13 +896,13 @@
           batchId: b.id
         });
       }
-      if (dTrans >= -1 && dTrans <= 5) {
+      if (dTrans >= -2 && dTrans <= 7) {
         tasks.push({
-          priority: 2,
-          badge: dTrans <= 0 ? '定植時期' : `あと${dTrans}日`,
+          priority: dTrans <= 0 ? 1 : 2,
+          badge: dTrans <= 0 ? '定植適期' : `定植あと${dTrans}日`,
           badgeClass: 'badge-info',
-          title: `${crop.name}（${b.holes.length}株）の定植チェック`,
-          sub: `${b.grower} ・ ${crop.transplant_timing}`,
+          title: `【定植】${crop.name}（${b.holes.length}株）を${dev.short_name}へ`,
+          sub: `${b.grower} ・ 育苗箱→パネルへ定植 ${formatJP(b.transplantDate)}（目安：${crop.transplant_timing}）`,
           batchId: b.id
         });
       }
@@ -906,7 +941,7 @@
                     <strong style="font-size:13.5px; color:var(--brand);">${crop.name}</strong>
                   </div>
                   <div class="muted-text" style="font-size:12px; margin-top:2px;">
-                    ${dev.short_name}（${b.holes.length}株） ・ 収穫予定 ${formatJP(b.harvestDate)}（${stage.detail}）
+                    ${dev.short_name}（${b.holes.length}株） ・ 播種 ${formatJP(b.sowDate)} → <strong style="color:${stage.key === 'sowing' ? '#2B6380' : 'inherit'};">育苗移植 ${formatJP(b.seedlingStart)}</strong> → <strong style="color:${stage.key === 'seedling' ? 'var(--brand)' : 'inherit'};">定植 ${formatJP(b.transplantDate)}</strong> → 収穫 ${formatJP(b.harvestDate)}（${stage.detail}）
                   </div>
                 </div>
                 <span class="badge ${stage.badgeClass}">${stage.label}</span>
@@ -1171,8 +1206,9 @@
             対象穴：${holeLabelsPreview || '空きなし'}
           </span></div>
           <div class="check-row"><span class="badge ${tankCompat.status === 'ok' ? 'badge-ok' : tankCompat.status === 'warn' ? 'badge-warn' : 'badge-danger'}">タンク</span><span>${tankCompat.text}</span></div>
-          <div class="check-row"><span class="badge badge-info">日程計算</span><span>
-            播種 <strong>${formatJP(sched.sowDate)}</strong> ＋ 育苗${crop.days_seedling}日 → 定植 <strong>${formatJP(sched.transplantDate)}</strong> ＋ 生育${crop.days_transplant_to_harvest_min}〜${crop.days_transplant_to_harvest_max}日（中央値${avgGrow}日） → 収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（幅：${formatJP(sched.harvestDateMin)}〜${formatJP(sched.harvestDateMax)}／見込約${estWeightTotal.toLocaleString()}g）
+          <div class="check-row"><span class="badge badge-info">4工程スケジュール</span><span>
+            ①播種 <strong>${formatJP(sched.sowDate)}</strong> → ②<strong style="color:#2B6380;">育苗移植 ${formatJP(sched.seedlingStart)}</strong>（播種から約${getNurseryTransplantDays(crop)}日・ウレタンから主根/側根が出て本葉が覗き始めたら育苗箱へ）<br>
+            → ③<strong style="color:var(--brand);">定植 ${formatJP(sched.transplantDate)}</strong>（播種から${crop.days_seedling}日・${crop.transplant_timing}） → ④収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（幅：${formatJP(sched.harvestDateMin)}〜${formatJP(sched.harvestDateMax)}／見込約${estWeightTotal.toLocaleString()}g）
           </span></div>
         </div>
 
@@ -1286,8 +1322,10 @@
           const dev = getDeviceById(b.deviceId);
           if (!crop || !dev) return '';
           const stage = getBatchStage(b);
+          const calNurseryUrl = buildGoogleCalendarUrl(`【育苗移植】${crop.name}（${b.holes.length}株・${b.grower}）`, b.seedlingStart, `播種箱→深さのある育苗箱へ移し替え\n担当：${b.grower}\n播種日：${b.sowDate}`);
           const calHarvUrl = buildGoogleCalendarUrl(`【収穫】${crop.name}（${b.holes.length}株・${b.grower}）`, b.harvestDate, `装置：${dev.name}\n担当：${b.grower}`);
-          const calTransUrl = buildGoogleCalendarUrl(`【定植】${crop.name}（${b.holes.length}株・${b.grower}）`, b.transplantDate, `装置：${dev.name}\n担当：${b.grower}`);
+          const calTransUrl = buildGoogleCalendarUrl(`【定植】${crop.name}（${b.holes.length}株・${b.grower}）`, b.transplantDate, `育苗箱→${dev.name}へ定植\n担当：${b.grower}\n目安：${crop.transplant_timing}`);
+          const nurseryDays = getNurseryTransplantDays(crop);
           return `
             <div class="row-card" style="display:block;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -1299,12 +1337,16 @@
                 <span class="badge ${stage.badgeClass}">${stage.label}</span>
               </div>
               <div class="detail-grid" style="grid-template-columns:repeat(4,1fr); margin:10px 0 8px;">
-                <div class="detail-cell"><span>播種日</span><strong>${formatJP(b.sowDate)}</strong></div>
-                <div class="detail-cell"><span>育苗期</span><strong>${formatJP(b.seedlingStart)}〜</strong></div>
-                <div class="detail-cell"><span>定植日</span><strong>${formatJP(b.transplantDate)}</strong></div>
-                <div class="detail-cell"><span>収穫予定</span><strong style="color:var(--brand);">${formatJP(b.harvestDate)}</strong></div>
+                <div class="detail-cell"><span>①播種日</span><strong>${formatJP(b.sowDate)}</strong></div>
+                <div class="detail-cell"><span>②育苗移植</span><strong style="color:#2B6380;">${nurseryDays > 0 ? formatJP(b.seedlingStart) : '直まき'}</strong></div>
+                <div class="detail-cell"><span>③定植日</span><strong>${formatJP(b.transplantDate)}</strong></div>
+                <div class="detail-cell"><span>④収穫予定</span><strong style="color:var(--brand);">${formatJP(b.harvestDate)}</strong></div>
+              </div>
+              <div class="muted-text" style="font-size:11px; margin-bottom:8px;">
+                ${nurseryDays > 0 ? `育苗移植の目安：播種から約${nurseryDays}日後（ウレタン底から主根・側根が出て、子葉の間から本葉が覗き始めた頃） ／ ` : ''}定植の目安：${crop.transplant_timing}
               </div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${nurseryDays > 0 ? `<a class="btn btn-secondary btn-sm" href="${calNurseryUrl}" target="_blank" rel="noopener">育苗移植をカレンダー登録</a>` : ''}
                 <a class="btn btn-secondary btn-sm" href="${calTransUrl}" target="_blank" rel="noopener">定植をカレンダー登録</a>
                 <a class="btn btn-soft btn-sm" href="${calHarvUrl}" target="_blank" rel="noopener">収穫をカレンダー登録</a>
                 <button class="btn btn-secondary btn-sm" data-open-batch="${b.id}">詳細</button>
@@ -1409,9 +1451,9 @@
           </div>
           <div class="crop-meta-4">
             <div><span>草丈</span><strong>${c.height_cm_min}〜${c.height_cm_max}cm</strong></div>
-            <div><span>株間×条間</span><strong>${rec.plantSpacingCm}×${rec.rowSpacingCm}</strong></div>
+            <div><span>播種→移植</span><strong>${getNurseryTransplantDays(c) ? `約${getNurseryTransplantDays(c)}日` : '直まき'}</strong></div>
+            <div><span>播種→定植</span><strong>${c.days_seedling ? `約${c.days_seedling}日` : '直まき'}</strong></div>
             <div><span>播種→収穫</span><strong>約${totalAvg}日</strong></div>
-            <div><span>適正EC</span><strong>${c.ec_growth_ms}</strong></div>
           </div>
           <div class="crop-card-foot">
             <div class="fit-pills">
@@ -2557,7 +2599,7 @@
           <select class="select" id="singleHoleCrop">${viable.map(c => `<option value="${c.id}">${c.name}（〜${c.height_cm_max}cm）</option>`).join('')}</select>
         </div>
         <div class="field"><label>担当者</label><input class="input" id="singleHoleGrower" value="${document.getElementById('layoutGrowerInput').value || profile.name || '担当者'}"></div>
-        <div class="field"><label>基準日</label><select class="select" id="singleHoleDateType"><option value="sow">播種日</option><option value="transplant">定植日</option></select></div>
+        <div class="field"><label>基準日</label><select class="select" id="singleHoleDateType"><option value="sow">播種日（育苗移植・定植を自動計算）</option><option value="transplant">定植日</option></select></div>
         <div class="field full"><label>日付</label><input class="input" id="singleHoleDate" type="date" value="${todayISO()}"></div>
       </div>
       <button class="btn btn-primary btn-block" style="margin-top:14px;" id="confirmSingleHoleBtn">この穴（${holeCoordLabel(row, col)}）に植える</button>
@@ -2593,10 +2635,10 @@
         ${focusHole ? `<span class="badge badge-info">選択穴：${holeCoordLabel(focusHole.row, focusHole.col)}</span>` : ''}
       </div>
       <div class="detail-grid">
-        <div class="detail-cell"><span>播種日</span><strong>${formatFullJP(b.sowDate)}</strong></div>
-        <div class="detail-cell"><span>育苗期</span><strong>${formatFullJP(b.seedlingStart)}〜</strong></div>
-        <div class="detail-cell"><span>定植日</span><strong>${formatFullJP(b.transplantDate)}</strong></div>
-        <div class="detail-cell"><span>収穫予定日</span><strong style="color:var(--brand);">${formatFullJP(b.harvestDate)}</strong></div>
+        <div class="detail-cell"><span>①播種日（播種箱）</span><strong>${formatFullJP(b.sowDate)}</strong></div>
+        <div class="detail-cell"><span>②育苗移植（育苗箱へ）</span><strong style="color:#2B6380;">${getNurseryTransplantDays(crop) > 0 ? `${formatFullJP(b.seedlingStart)}（播種+${getNurseryTransplantDays(crop)}日）` : '直まき・移植不要'}</strong></div>
+        <div class="detail-cell"><span>③定植日（パネルへ）</span><strong>${formatFullJP(b.transplantDate)}（播種+${crop.days_seedling || 0}日）</strong></div>
+        <div class="detail-cell"><span>④収穫予定日</span><strong style="color:var(--brand);">${formatFullJP(b.harvestDate)}</strong></div>
         <div class="detail-cell"><span>見込収量</span><strong>約${estG.toLocaleString()}g（${b.holes.length}株）</strong></div>
         <div class="detail-cell"><span>適正EC / pH</span><strong>${crop.ec_growth_ms} / ${crop.ph_range}</strong></div>
       </div>
@@ -2663,10 +2705,10 @@
       <div class="proposal-box">
         <div style="font-weight:700; color:var(--brand); margin-bottom:6px;">次のサイクル日程（明日播種する場合）</div>
         <div class="detail-grid">
-          <div class="detail-cell"><span>次回 播種日</span><strong>${formatJP(nextSched.sowDate)}</strong></div>
-          <div class="detail-cell"><span>次回 育苗開始</span><strong>${formatJP(nextSched.seedlingStart)}</strong></div>
-          <div class="detail-cell"><span>次回 定植予定</span><strong>${formatJP(nextSched.transplantDate)}</strong></div>
-          <div class="detail-cell"><span>次回 収穫予定</span><strong style="color:var(--brand);">${formatJP(nextSched.harvestDate)}</strong></div>
+          <div class="detail-cell"><span>次回 ①播種日</span><strong>${formatJP(nextSched.sowDate)}</strong></div>
+          <div class="detail-cell"><span>次回 ②育苗移植</span><strong style="color:#2B6380;">${formatJP(nextSched.seedlingStart)}</strong></div>
+          <div class="detail-cell"><span>次回 ③定植予定</span><strong>${formatJP(nextSched.transplantDate)}</strong></div>
+          <div class="detail-cell"><span>次回 ④収穫予定</span><strong style="color:var(--brand);">${formatJP(nextSched.harvestDate)}</strong></div>
         </div>
       </div>
       <div style="display:flex; gap:8px; margin-top:14px;">
@@ -3096,7 +3138,7 @@
   }
 
   function exportSheetsCSV() {
-    const headers = ['装置・段', 'タンク系統', '担当者', '作物名', '株数', '見込収量(g)', '配置穴一覧', '播種日', '育苗開始目安', '定植予定日', '収穫予定日', '現在ステージ', '適正EC', '適正pH', '生育適温'];
+    const headers = ['装置・段', 'タンク系統', '担当者', '作物名', '株数', '見込収量(g)', '配置穴一覧', '播種日', '育苗移植日', '定植予定日', '収穫予定日', '現在ステージ', '適正EC', '適正pH', '生育適温'];
     const esc = v => { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const rows = [headers.map(esc).join(',')];
     for (const b of state.batches) {
@@ -3119,6 +3161,7 @@
       const c = getCropById(b.cropId), d = getDeviceById(b.deviceId);
       if (!c || !d) continue;
       const evs = [
+        ...(b.seedlingStart && b.seedlingStart !== b.sowDate ? [{ uid: `${b.id}-nursery@suiko`, dt: b.seedlingStart, summary: `【育苗移植】${c.name}（${b.holes.length}株・${b.grower}）`, desc: `播種箱→育苗箱へ移し替え（${d.name}予定）` }] : []),
         { uid: `${b.id}-trans@suiko`, dt: b.transplantDate, summary: `【定植】${c.name}（${b.holes.length}株・${b.grower}）`, desc: `${d.name}` },
         { uid: `${b.id}-harv@suiko`, dt: b.harvestDate, summary: `【収穫】${c.name}（${b.holes.length}株・${b.grower}）`, desc: `${d.name} / 見込約${b.holes.length * avgWeightG(c)}g` }
       ];

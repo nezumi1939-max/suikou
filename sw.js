@@ -1,4 +1,4 @@
-const CACHE_NAME = 'suiko-pwa-v6';
+const CACHE_NAME = 'suiko-pwa-v9';
 const CORE_ASSETS = [
   './',
   './index.html',

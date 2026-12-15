@@ -186,10 +186,10 @@
               </datalist>
             </div>
             <div class="field">
-              <label for="layoutDateType">基準日タイプ（播種日からの栽培日数で自動計算）</label>
+              <label for="layoutDateType">基準日タイプ（播種→育苗移植→定植→収穫を自動計算）</label>
               <select class="select" id="layoutDateType">
-                <option value="sow">播種日から計算（育苗＋定植後日数）</option>
-                <option value="transplant">定植日から計算（播種日を逆算）</option>
+                <option value="sow">播種日から計算（育苗移植・定植・収穫を自動算出）</option>
+                <option value="transplant">定植日から計算（播種・育苗移植を逆算）</option>
               </select>
             </div>
             <div class="field full">
@@ -248,7 +248,7 @@
 
         <div class="card">
           <div class="card-title-row">
-            <h2 class="card-title">栽培サイクル一覧（播種・育苗・定植・収穫）</h2>
+            <h2 class="card-title">栽培サイクル一覧（播種・育苗移植・定植・収穫）</h2>
           </div>
           <div class="chip-scroll" id="growerFilterChips"></div>
           <div class="list-stack" id="batchScheduleList"></div>
