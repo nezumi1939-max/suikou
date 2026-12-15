@@ -314,22 +314,62 @@
         <div class="section-head">
           <div>
             <div class="section-eyebrow">CULTIVATION ADVISOR</div>
-            <h1 class="section-title">状況別アドバイス ＆ 養液点検</h1>
-            <p class="section-sub">実際に育てる野菜のトラブル対策と、3タンク別（噴霧・NFT A/B）の養液記録</p>
+            <h1 class="section-title">かんたん栽培相談 ＆ 養液点検</h1>
+            <p class="section-sub">欠乏症・過剰施肥・病害・害虫・環境トラブルを公的指針（農水省・病害虫防除所・農業試験場）に基づき確実に診断</p>
           </div>
         </div>
 
         <div class="card">
           <div class="card-title-row">
-            <h2 class="card-title">「今こういう状態」症状別アドバイス</h2>
+            <h2 class="card-title">ステップ1：相談したい野菜を選ぶ</h2>
             <span class="badge badge-ok" id="adviceCountBadge">実用101品目対応</span>
           </div>
+
+          <div id="adviceActiveCropsRow" class="advice-active-row"></div>
+
+          <div class="field" style="margin-bottom:8px;">
+            <label for="adviceCropSearchInput">野菜を名前で絞り込む（ひらがな・カタカナ・漢字OK）</label>
+            <div class="search-wrap">
+              <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+              <input class="input" id="adviceCropSearchInput" type="text" placeholder="例：こまつな、レタス、いちご、バジル、ほうれん草…">
+              <button type="button" class="search-clear-btn" id="adviceSearchClearBtn" aria-label="検索をクリア">×</button>
+            </div>
+          </div>
+
           <div class="field">
-            <label for="adviceCropSelect">対象の作物（栽培中または水耕栽培可能な品目から選択）</label>
+            <label for="adviceCropSelect">選択中の野菜（栽培中・全登録品目）</label>
             <select class="select" id="adviceCropSelect"></select>
           </div>
 
+          <div id="adviceCropSummaryBar" class="advice-summary-strip"></div>
+
+          <div class="divider"></div>
+
+          <div class="card-title-row" style="margin-bottom:8px;">
+            <h2 class="card-title">ステップ2：症状・異変を選ぶ</h2>
+            <span class="badge badge-neutral" id="adviceSymptomCountBadge">32項目</span>
+          </div>
+
+          <div class="search-wrap" style="margin-bottom:8px;">
+            <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
+            <input class="input" id="adviceSymptomSearchInput" type="text" placeholder="見た目で検索（例：白い粉、下葉が黄色、葉先枯れ、虫、臭い、根、糸、穴…）">
+            <button type="button" class="search-clear-btn" id="adviceSymptomClearBtn" aria-label="症状検索をクリア">×</button>
+          </div>
+
+          <div class="quick-keyword-row" id="adviceQuickWords" style="margin-top:0; margin-bottom:10px;">
+            <button type="button" class="quick-kw" data-advice-kw="新葉">新葉の異変</button>
+            <button type="button" class="quick-kw" data-advice-kw="下葉">下葉の異変</button>
+            <button type="button" class="quick-kw" data-advice-kw="黄色">黄色い</button>
+            <button type="button" class="quick-kw" data-advice-kw="白い">白い粉・カビ</button>
+            <button type="button" class="quick-kw" data-advice-kw="茶色">茶色・枯れ</button>
+            <button type="button" class="quick-kw" data-advice-kw="根">根・水温</button>
+            <button type="button" class="quick-kw" data-advice-kw="虫">虫・食害</button>
+            <button type="button" class="quick-kw" data-advice-kw="臭い">悪臭・腐敗</button>
+          </div>
+
+          <div class="chip-scroll" id="adviceCategoryChips"></div>
           <div class="symptom-grid" id="symptomGrid"></div>
+
           <div id="adviceOutput"></div>
         </div>
 
