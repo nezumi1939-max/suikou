@@ -1,0 +1,31 @@
+{
+  "name": "SUIKO — 水耕栽培ラボ管理",
+  "short_name": "SUIKO",
+  "description": "実物3段ラック（噴霧式・NFT2系統）の最適配置・栽培アドバイス・収穫管理・Google連携アプリ",
+  "lang": "ja",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F6F5F0",
+  "theme_color": "#2B4C3B",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

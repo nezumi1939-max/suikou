@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#2B4C3B">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SUIKO">
+  <title>SUIKO — 水耕栽培ラボ管理</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Welcome / Name & School PIN Gate -->
+  <div class="gate-overlay" id="gateOverlay">
+    <div class="gate-card">
+      <img src="./icon-192.png" alt="SUIKO">
+      <div class="brand-title" style="font-size:20px; margin-bottom:4px;">SUIKO</div>
+      <div class="muted-text" id="gateSchoolSub" style="margin-bottom:18px;">水耕栽培ラボ管理</div>
+      <div style="text-align:left; display:flex; flex-direction:column; gap:10px;">
+        <div class="field">
+          <label for="gateNameInput">あなたのお名前（担当者名として記録されます）</label>
+          <input class="input" id="gateNameInput" type="text" placeholder="例：佐藤、A班、田中先生">
+        </div>
+        <div class="field" id="gatePinField" style="display:none;">
+          <label for="gatePinInput">学校の合言葉（PIN）</label>
+          <input class="input" id="gatePinInput" type="password" inputmode="numeric" placeholder="合言葉を入力">
+        </div>
+        <div id="gateErrorMsg" style="color:var(--accent-danger); font-size:12px; display:none;"></div>
+        <button class="btn btn-primary btn-block" id="gateEnterBtn" style="margin-top:4px;">はじめる</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="brand-mark">
+        <img src="./icon-192.png" alt="SUIKO" class="brand-icon">
+        <div>
+          <div class="brand-title" id="brandTitleText">SUIKO</div>
+          <div class="brand-sub" id="headerDateLabel">水耕栽培ラボ</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="sync-pill" id="syncStatusPill" title="クラウド同期・設定を開く">
+          <span class="sync-dot"></span>
+          <span id="syncStatusLabel">ローカル保存</span>
+        </button>
+        <button class="icon-pill-btn" id="toggleMobileBtn" title="スマホ画面サイズで表示">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          <span>スマホ</span>
+        </button>
+        <button class="icon-pill-btn" id="openSettingsBtn" title="設定・クラウド接続・バックアップ">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>設定</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- ==================== TAB 1: HOME ==================== -->
+      <section class="tab-panel active" id="tab-home">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow" id="homeUserGreeting">TODAY'S LAB</div>
+            <h1 class="section-title">今日の栽培状況</h1>
+            <p class="section-sub" id="homeSubLabel">3段ラック（1段目噴霧式・2〜3段目NFT2系統）の稼働状況</p>
+          </div>
+          <button class="btn btn-primary btn-sm" data-goto="layout">＋ 最適配置</button>
+        </div>
+
+        <div class="kpi-grid" id="homeKpis"></div>
+
+        <!-- 3-Tier Physical Rack Overview -->
+        <div class="card card-muted">
+          <div class="card-title-row">
+            <h2 class="card-title">3段栽培ラック（上から3段目→1段目）</h2>
+            <button class="btn btn-secondary btn-sm" id="homeAddDeviceBtn">＋ 追加</button>
+          </div>
+          <div class="rack-tower" id="homeRackTower"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">今日・今週やること</h2>
+            <span class="badge badge-ok" id="todayTaskCount">0件</span>
+          </div>
+          <div class="list-stack" id="todayTasksList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">誰が・何を育てているか</h2>
+            <button class="btn btn-soft btn-sm" data-goto="schedule">出荷予測</button>
+          </div>
+          <div class="list-stack" id="homeGrowersList"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: OPTIMAL LAYOUT ==================== -->
+      <section class="tab-panel" id="tab-layout">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow">OPTIMAL PLACEMENT</div>
+            <h1 class="section-title">装置の最適配置シミュレーター</h1>
+            <p class="section-sub">実物3段ラックで現実的に育つ品目から、株間・高さ・タンク系統を自動判定</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="addDeviceBtn">＋ 装置追加</button>
+        </div>
+
+        <div class="segment-row" id="deviceSwitcher"></div>
+
+        <div class="card">
+          <div class="card-title-row" style="flex-wrap:wrap;">
+            <h2 class="card-title" id="activeDeviceTitle">装置マップ</h2>
+            <div style="display:flex; gap:6px;">
+              <button class="btn btn-secondary btn-sm" id="editDeviceBtn">寸法・系統編集</button>
+              <button class="btn btn-secondary btn-sm" id="clearDeviceBtn">空にする</button>
+            </div>
+          </div>
+          <div class="device-spec-strip" id="activeDeviceSpecs"></div>
+          <div class="panel-scroll">
+            <div class="panel-board" id="panelBoard"></div>
+          </div>
+          <div class="map-legend" id="mapLegend"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">作物を選んで最適配置を提案</h2>
+            <span class="badge badge-ok" id="compatibleCountBadge">実用サイズ厳選</span>
+          </div>
+
+          <div class="form-grid responsive-stack">
+            <div class="field full">
+              <label for="cropSearchInput">作物を検索（噴霧式・NFTで育つ厳選品目）</label>
+              <input class="input" id="cropSearchInput" type="text" placeholder="例：フリルアイス、ハンサム、サラダ菜、バジル、ベビーリーフ、小松菜…">
+            </div>
+            <div class="field full">
+              <label for="layoutCropSelect">栽培したい作物（この段の高さ・適性で自動厳選）</label>
+              <select class="select" id="layoutCropSelect"></select>
+            </div>
+            <div class="field">
+              <label for="layoutModeSelect">配置スタイル</label>
+              <select class="select" id="layoutModeSelect">
+                <option value="standard">標準・余裕配置（おすすめ）</option>
+                <option value="dense">高密度・早採り配置（最小株間）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="layoutQtyInput">希望株数（空欄＝最大自動）</label>
+              <input class="input" id="layoutQtyInput" type="number" min="1" max="200" placeholder="自動で最大配置">
+            </div>
+            <div class="field">
+              <label for="layoutGrowerInput">担当者名</label>
+              <input class="input" id="layoutGrowerInput" type="text" list="growerSuggestions" placeholder="例：佐藤さん">
+              <datalist id="growerSuggestions">
+                <option value="佐藤さん"></option>
+                <option value="鈴木さん"></option>
+                <option value="田中さん"></option>
+                <option value="高橋さん"></option>
+                <option value="A班"></option>
+                <option value="B班"></option>
+              </datalist>
+            </div>
+            <div class="field">
+              <label for="layoutDateType">基準日タイプ</label>
+              <select class="select" id="layoutDateType">
+                <option value="sow">播種日から計算</option>
+                <option value="transplant">定植日から計算</option>
+              </select>
+            </div>
+            <div class="field full">
+              <label for="layoutBaseDate">日付</label>
+              <input class="input" id="layoutBaseDate" type="date">
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; margin-top:14px;">
+            <button class="btn btn-primary btn-block" id="runProposalBtn">最適配置を提案する</button>
+          </div>
+
+          <div id="proposalResultArea"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: SCHEDULE & FORECAST ==================== -->
+      <section class="tab-panel" id="tab-schedule">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow">SCHEDULE &amp; HARVEST</div>
+            <h1 class="section-title">収穫予測・空き穴・Google連携</h1>
+            <p class="section-sub">播種・育苗・定植・収穫の日程管理と加工販売の出荷見通し</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">Googleスプレッドシート ＆ カレンダー連携</h2>
+            <span class="badge badge-info" id="gasStatusBadge">CSV・手動連携</span>
+          </div>
+          <p class="muted-text" style="margin:0 0 12px;">栽培中一覧・収穫実績・養液点検ログをGoogleスプレッドシートへ保存し、定植・収穫日をGoogleカレンダーへ自動登録できます。</p>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button class="btn btn-primary btn-sm" id="syncGasNowBtn" style="display:none;">Googleシート＆カレンダーへ今すぐ同期</button>
+            <button class="btn btn-primary btn-sm" id="exportSheetsCsvBtn">スプレッドシート用CSV保存</button>
+            <button class="btn btn-soft btn-sm" id="exportIcsBtn">カレンダー(.ics)出力</button>
+            <button class="btn btn-secondary btn-sm" id="openGasModalBtn">自動同期GAS設定</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">収穫・出荷予測（加工・販売向け）</h2>
+            <span class="badge badge-ok" id="forecastTotalBadge">合計 0株</span>
+          </div>
+          <div class="list-stack" id="harvestForecastList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">空き穴 ＆ 次に空く予定</h2>
+            <span class="badge badge-neutral" id="emptyHolesSummaryBadge">確認中</span>
+          </div>
+          <div class="list-stack" id="emptyHolesList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">栽培サイクル一覧（播種・育苗・定植・収穫）</h2>
+          </div>
+          <div class="chip-scroll" id="growerFilterChips"></div>
+          <div class="list-stack" id="batchScheduleList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">直近の収穫実績ログ</h2>
+            <span class="badge badge-neutral" id="harvestHistoryCount">0件</span>
+          </div>
+          <div class="list-stack" id="harvestHistoryList"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: ENCYCLOPEDIA ==================== -->
+      <section class="tab-panel" id="tab-crops">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow">HYDROPONIC CATALOG</div>
+            <h1 class="section-title" id="dbTitleHeading">栽培できる野菜図鑑</h1>
+            <p class="section-sub">1段目噴霧式（高22cm）・2〜3段目NFT（高25cm）で育つ品目のみ厳選</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="addCustomCropBtn">＋ 品種を追加</button>
+        </div>
+
+        <div class="card" style="padding:12px;">
+          <input class="input" id="dbSearchInput" type="search" placeholder="品目名・よみがな・メーカーで検索（例：レタス、フリル、バジル、いちご、小松菜…）">
+        </div>
+
+        <div class="chip-scroll" id="dbFilterChips"></div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <span class="muted-text" id="dbResultCount">101件表示</span>
+          <span class="muted-text">タップで詳細・最大配置株数</span>
+        </div>
+
+        <div class="crop-grid" id="cropCardGrid"></div>
+      </section>
+
+      <!-- ==================== TAB 5: ADVICE & NUTRIENT CHECK ==================== -->
+      <section class="tab-panel" id="tab-advice">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow">CULTIVATION ADVISOR</div>
+            <h1 class="section-title">状況別アドバイス ＆ 養液点検</h1>
+            <p class="section-sub">実際に育てる野菜のトラブル対策と、3タンク別（噴霧・NFT A/B）の養液記録</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">「今こういう状態」症状別アドバイス</h2>
+            <span class="badge badge-ok" id="adviceCountBadge">実用101品目対応</span>
+          </div>
+          <div class="field">
+            <label for="adviceCropSelect">対象の作物（栽培中または水耕栽培可能な品目から選択）</label>
+            <select class="select" id="adviceCropSelect"></select>
+          </div>
+
+          <div class="symptom-grid" id="symptomGrid"></div>
+          <div id="adviceOutput"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">今日の養液チェック ＆ 記録（EC・pH・水温）</h2>
+            <span class="badge badge-info">3系統対応</span>
+          </div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="checkDeviceSelect">点検する段・タンク</label>
+              <select class="select" id="checkDeviceSelect"></select>
+            </div>
+            <div class="field">
+              <label for="checkEcInput">現在のEC (mS/cm)</label>
+              <input class="input" id="checkEcInput" type="number" step="0.1" value="1.5">
+            </div>
+            <div class="field">
+              <label for="checkPhInput">現在のpH</label>
+              <input class="input" id="checkPhInput" type="number" step="0.1" value="6.0">
+            </div>
+            <div class="field full">
+              <label for="checkWaterTempInput">現在の水温 (℃)</label>
+              <input class="input" id="checkWaterTempInput" type="number" step="0.5" value="20.0">
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button class="btn btn-secondary btn-block" id="runNutrientCheckBtn">診断する</button>
+            <button class="btn btn-primary btn-block" id="saveNutrientLogBtn">診断して記録する</button>
+          </div>
+          <div id="nutrientCheckOutput"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">直近の養液点検ログ</h2>
+            <span class="badge badge-neutral" id="nutrientLogCount">0件</span>
+          </div>
+          <div class="list-stack" id="nutrientLogList"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="メインナビゲーション">
+      <button class="nav-btn active" data-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span>ホーム</span>
+      </button>
+      <button class="nav-btn" data-tab="layout">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>最適配置</span>
+      </button>
+      <button class="nav-btn" data-tab="schedule">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+        <span>予定・出荷</span>
+      </button>
+      <button class="nav-btn" data-tab="crops">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>野菜図鑑</span>
+      </button>
+      <button class="nav-btn" data-tab="advice">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2a7 7 0 0 1 5 11.9V17H7v-3.1A7 7 0 0 1 12 2z"/><path d="M9 21h6"/></svg>
+        <span>アドバイス</span>
+      </button>
+    </nav>
+  </div>
+
+  <input type="file" id="restoreFileInput" accept="application/json" style="display:none;">
+
+  <!-- Universal Modal / Sheet -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal-sheet" id="modalSheet">
+      <div class="modal-header">
+        <div>
+          <div class="section-eyebrow" id="modalEyebrow"></div>
+          <h2 class="section-title" id="modalTitle" style="font-size:17px;"></h2>
+        </div>
+        <button class="close-btn" id="modalCloseBtn" aria-label="閉じる">×</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="./config.js"></script>
+  <script src="./data-bundle.js"></script>
+  <script src="./firebase-sync.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="116" fill="#2B4C3B"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" stroke="#F6F5F0" stroke-opacity="0.16" stroke-width="4"/>
+  <!-- Water surface arc -->
+  <path d="M128 344C168 326 212 326 256 344C300 362 344 362 384 344" stroke="#9AC2A8" stroke-width="14" stroke-linecap="round"/>
+  <path d="M164 382C196 369 228 369 256 382C284 395 316 395 348 382" stroke="#9AC2A8" stroke-opacity="0.45" stroke-width="10" stroke-linecap="round"/>
+  <!-- Stem -->
+  <path d="M256 336V208" stroke="#F6F5F0" stroke-width="16" stroke-linecap="round"/>
+  <!-- Left leaf -->
+  <path d="M256 266C196 266 154 226 152 162C212 164 256 202 256 266Z" fill="#F6F5F0"/>
+  <!-- Right leaf -->
+  <path d="M256 232C312 232 356 190 360 128C302 132 256 172 256 232Z" fill="#B7D7C1"/>
+  <!-- Minimal water droplet -->
+  <circle cx="256" cy="126" r="14" fill="#F6F5F0" fill-opacity="0.9"/>
+</svg>
