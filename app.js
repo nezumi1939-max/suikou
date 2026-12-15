@@ -53,9 +53,28 @@
       schoolName: cloudOverride.schoolName || CFG.schoolName || '水耕栽培ラボ',
       labId: cloudOverride.labId || CFG.labId || 'school-main-rack',
       accessPin: (cloudOverride.accessPin !== undefined ? cloudOverride.accessPin : (CFG.accessPin || '')),
+      adminPin: (cloudOverride.adminPin !== undefined && cloudOverride.adminPin !== '' ? cloudOverride.adminPin : (CFG.adminPin || '9999')),
       gasUrl: cloudOverride.gasUrl || CFG.gasUrl || '',
       firebase: cloudOverride.firebase || CFG.firebase || null
     };
+  }
+
+  function isAdminUser() {
+    return !!profile.isAdmin;
+  }
+
+  function canModifyBatch(batch) {
+    if (!batch) return false;
+    if (isAdminUser()) return true;
+    const myName = (profile.name || '').trim();
+    const owner = (batch.grower || '').trim();
+    return !!(myName && owner && myName === owner);
+  }
+
+  function requireAdmin(actionLabel = 'この操作') {
+    if (isAdminUser()) return true;
+    showToast(`${actionLabel}は管理者（先生）のみ可能です。「設定」から解除してください`);
+    return false;
   }
 
   // ---------- Dynamic Accessors ----------
@@ -154,19 +173,24 @@
     return Math.hypot(p1.x - p2.x, p1.y - p2.y);
   }
 
+  function isPinchableHerb(crop) {
+    return !!(crop && crop.family === 'シソ科');
+  }
+
   function evaluateDeviceCompatibility(device, crop) {
     const isNft = device.type === 'nft';
     const suit = isNft ? crop.nft_suitability : crop.aeroponic_suitability;
     const hLimit = device.height_limit_cm;
+    const heightTip = isPinchableHerb(crop) ? '早採り・摘芯' : '早採り・若採り収穫';
 
     let heightStatus = 'ok';
     let heightText = `草丈 ${crop.height_cm_min}〜${crop.height_cm_max}cm（ライト高 ${hLimit}cm に対して余裕あり）`;
     if (crop.height_cm_min > hLimit) {
       heightStatus = 'danger';
-      heightText = `草丈 ${crop.height_cm_min}〜${crop.height_cm_max}cm がライト高 ${hLimit}cm を超えます（早採り・摘芯または2〜3段目NFT推奨）`;
+      heightText = `草丈 ${crop.height_cm_min}〜${crop.height_cm_max}cm がライト高 ${hLimit}cm を超えます（${heightTip}または2〜3段目NFT推奨）`;
     } else if (crop.height_cm_max > hLimit) {
       heightStatus = 'warn';
-      heightText = `最大草丈 ${crop.height_cm_max}cm がライト高 ${hLimit}cm に近いため、早採り・摘芯で ${hLimit - 2}cm 以内に管理すると安心です`;
+      heightText = `最大草丈 ${crop.height_cm_max}cm がライト高 ${hLimit}cm に近いため、${heightTip}で ${hLimit - 2}cm 以内に管理すると安心です`;
     }
 
     let suitStatus = (suit === '◎' || suit === '○') ? 'ok' : (suit === '△' ? 'warn' : 'danger');
@@ -662,6 +686,7 @@
 
   let state = loadState();
   let currentProposal = null;
+  let highlightedBatchId = null;
   let dbFilter = 'all';
   let scheduleGrowerFilter = 'all';
   let adviceCategory = 'all';
@@ -759,7 +784,8 @@
   function renderHome() {
     const ac = getActiveConfig();
     document.getElementById('brandTitleText').textContent = 'SUIKO';
-    document.getElementById('homeUserGreeting').textContent = profile.name ? `${ac.schoolName} ・ ${profile.name}` : ac.schoolName;
+    const adminTag = isAdminUser() ? '（管理者）' : '';
+    document.getElementById('homeUserGreeting').textContent = profile.name ? `${ac.schoolName} ・ ${profile.name}${adminTag}` : `${ac.schoolName}${adminTag}`;
 
     const devices = getDevices();
     const totalHolesAll = devices.reduce((s, d) => s + d.total_holes, 0);
@@ -929,6 +955,11 @@
       <span class="spec-chip">空き <strong>${dev.total_holes - occCount} / ${dev.total_holes}</strong></span>
     `;
 
+    const devBatches = state.batches.filter(b => b.deviceId === dev.id);
+    if (highlightedBatchId && !devBatches.some(b => b.id === highlightedBatchId)) {
+      highlightedBatchId = null;
+    }
+
     function renderHoleRows(rStart, rEnd) {
       let out = '';
       const isNft = dev.type === 'nft';
@@ -941,7 +972,10 @@
           const label = holeCoordLabel(r, c);
           if (occ) {
             const crop = getCropById(occ.batch.cropId);
-            out += `<button class="hole-cell${cupClass} occupied" data-hole-r="${r}" data-hole-c="${c}" style="background:${occ.batch.color};" title="${label}: ${crop ? crop.name : ''}（${occ.batch.grower}）">${crop ? crop.name.slice(0, 1) : '●'}</button>`;
+            const hlClass = highlightedBatchId
+              ? (occ.batch.id === highlightedBatchId ? ' highlighted' : ' dimmed')
+              : '';
+            out += `<button class="hole-cell${cupClass} occupied${hlClass}" data-hole-r="${r}" data-hole-c="${c}" style="background:${occ.batch.color};" title="${label}: ${crop ? crop.name : ''}（${occ.batch.grower}）">${crop ? crop.name.slice(0, 1) : '●'}</button>`;
           } else if (isProp) {
             out += `<button class="hole-cell${cupClass} proposed" data-hole-r="${r}" data-hole-c="${c}" title="${label}: 最適配置の提案位置"></button>`;
           } else {
@@ -983,14 +1017,18 @@
       </div>
     `;
 
-    const devBatches = state.batches.filter(b => b.deviceId === dev.id);
     let legendHtml = `<span class="legend-item"><span class="legend-dot" style="background:#fff;"></span>空き穴</span>`;
     if (proposedSet.size > 0) {
       legendHtml += `<span class="legend-item"><span class="legend-dot" style="background:#EAF4ED; border:2px dashed var(--brand);"></span>最適配置プレビュー（${proposedSet.size}株）</span>`;
     }
-    for (const b of devBatches) {
-      const crop = getCropById(b.cropId);
-      if (crop) legendHtml += `<span class="legend-item"><span class="legend-dot" style="background:${b.color};"></span>${crop.name}（${b.grower}・${b.holes.length}株）</span>`;
+    if (devBatches.length > 0) {
+      legendHtml += `<span class="muted-text" style="font-size:11px; align-self:center;">タップで位置を強調：</span>`;
+      for (const b of devBatches) {
+        const crop = getCropById(b.cropId);
+        if (!crop) continue;
+        const isActive = highlightedBatchId === b.id;
+        legendHtml += `<button type="button" class="legend-pill ${isActive ? 'active' : ''}" data-highlight-batch="${b.id}"><span class="legend-dot" style="background:${b.color}; border-color:${isActive ? '#fff' : 'rgba(0,0,0,0.15)'};"></span>${b.grower}・${crop.name}（${b.holes.length}株）</button>`;
+      }
     }
     document.getElementById('mapLegend').innerHTML = legendHtml;
   }
@@ -1038,7 +1076,7 @@
 
     sel.innerHTML = scored.length
       ? scored.map(({ crop, evalRes }) => {
-          const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : '早採り/摘芯';
+          const hMark = evalRes.heightStatus === 'ok' ? '高さOK' : (isPinchableHerb(c) ? '早採り/摘芯' : '早採り推奨');
           const rec = getRecommendedSpacing(crop, 'standard');
           return `<option value="${crop.id}">[${evalRes.suit}・${hMark}] ${crop.name}（株間${rec.plantSpacingCm}×条間${rec.rowSpacingCm}cm / 丈${crop.height_cm_min}-${crop.height_cm_max}cm）</option>`;
         }).join('')
@@ -1397,7 +1435,7 @@
         <div style="font-size:12.5px; margin-bottom:4px;">
           <strong>${d.short_name}（高${d.height_limit_cm}cm）：</strong> 適性 <strong>${ev.suit}</strong> ／ 最大約 <strong>${maxCnt}株</strong> ／
           <span style="color:${ev.heightStatus === 'ok' ? 'var(--brand)' : 'var(--accent-warn)'};">
-            ${ev.heightStatus === 'ok' ? '高さOK' : '早採り・摘芯で管理'}
+            ${ev.heightStatus === 'ok' ? '高さOK' : (isPinchableHerb(c) ? '早採り・摘芯で管理' : '早採り・若採り推奨')}
           </span>
         </div>
       `;
@@ -2062,7 +2100,7 @@
       mechanism: 'LEDバーに極端に近づくと局所的な強光（光阻害）とLEDの放射熱で葉緑素が破壊され葉焼けを起こします。',
       actions: (c) => [
         `LEDバーから最低3〜5cm以上の隙間を保つよう管理する（${c.name}の標準草丈：${c.height_cm_min}〜${c.height_cm_max}cm）。`,
-        `${c.harvest_type === 'かきとり長期収穫' || c.harvest_type === '多回刈り取り' ? '上部の茎先を摘芯・刈り取りすることで高さを抑えつつ脇芽から収穫量を増やせる。' : '草丈が限界に達する前に少し早めに若採り収穫すると、柔らかく美味しい状態で出荷できる。'}`,
+        `${isPinchableHerb(c) ? 'バジル・シソ・ミント等のシソ科ハーブは、茎先を摘芯（摘み取り）すると高さを抑えながら脇芽で収穫量が増やせる。' : (c.harvest_type === 'かきとり長期収穫' || c.harvest_type === '多回刈り取り' ? '外葉から順次かきとり・刈り取り収穫することで高さを抑えつつ長く収穫できる（葉物は摘芯しない）。' : '草丈がライトに届く前に少し早めに若採り収穫すると、柔らかく美味しい状態で出荷できる（葉物は摘芯しない）。')}`,
         `次回は草丈20cm以下の品種を1段目（22cm）、やや背のある品種を2〜3段目（25cm）に振り分ける。`
       ],
       prevention: '「最適配置」タブの高さ判定を事前に確認してから植え付ける段を選ぶと確実です。',
@@ -2500,16 +2538,23 @@
       </div>
       <div class="muted-text" style="font-size:12px; margin-bottom:12px;"><strong>配置穴：</strong>${b.holes.map(h => holeCoordLabel(h.row, h.col)).join(', ')}</div>
       <div style="display:flex; flex-direction:column; gap:8px;">
-        <button class="btn btn-primary btn-block" data-harvest-batch="${b.id}">このバッチ全${b.holes.length}株を収穫完了・次サイクルへ</button>
-        ${focusHole && b.holes.length > 1 ? `<button class="btn btn-soft btn-block" id="removeSingleHoleBtn">この1穴（${holeCoordLabel(focusHole.row, focusHole.col)}）だけ収穫して空ける</button>` : ''}
-        <div style="display:flex; gap:8px;">
-          <button class="btn btn-secondary btn-block" data-open-crop-from-modal="${crop.id}">作物図鑑</button>
-          <button class="btn btn-danger-soft btn-block" data-delete-batch="${b.id}">削除</button>
-        </div>
+        <button class="btn btn-soft btn-block" data-locate-batch="${b.id}">パネル上で位置を光らせて見る</button>
+        ${canModifyBatch(b) ? `
+          <button class="btn btn-primary btn-block" data-harvest-batch="${b.id}">このバッチ全${b.holes.length}株を収穫完了・次サイクルへ</button>
+          ${focusHole && b.holes.length > 1 ? `<button class="btn btn-soft btn-block" id="removeSingleHoleBtn">この1穴（${holeCoordLabel(focusHole.row, focusHole.col)}）だけ収穫して空ける</button>` : ''}
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-secondary btn-block" data-open-crop-from-modal="${crop.id}">作物図鑑</button>
+            <button class="btn btn-danger-soft btn-block" data-delete-batch="${b.id}">削除</button>
+          </div>
+        ` : `
+          <div class="lock-notice">🔒 ${b.grower} さんの栽培データです（収穫完了・削除は本人または管理者のみ操作できます）</div>
+          <button class="btn btn-secondary btn-block" data-open-crop-from-modal="${crop.id}">作物図鑑を見る</button>
+        `}
       </div>
     `);
 
     document.getElementById('removeSingleHoleBtn')?.addEventListener('click', () => {
+      if (!canModifyBatch(b)) { showToast('本人または管理者のみ操作できます'); return; }
       b.holes = b.holes.filter(h => !(h.row === focusHole.row && h.col === focusHole.col));
       state.harvestHistory.unshift({
         id: 'hh_' + Date.now(), date: todayISO(), cropName: crop.name, count: 1,
@@ -2525,6 +2570,7 @@
     const idx = state.batches.findIndex(b => b.id === batchId);
     if (idx < 0) return;
     const b = state.batches[idx];
+    if (!canModifyBatch(b)) { showToast(`${b.grower} さんの栽培データは本人または管理者のみ収穫完了できます`); return; }
     const crop = getCropById(b.cropId);
     const dev = getDeviceById(b.deviceId);
     const freedCount = b.holes.length;
@@ -2769,69 +2815,120 @@
   function openSettingsModal() {
     const ac = getActiveConfig();
     const fbPretty = ac.firebase ? JSON.stringify(ac.firebase, null, 2) : '';
+    const admin = isAdminUser();
 
-    openModal('SETTINGS & CLOUD SYNC', '設定・クラウド同期・本番管理', `
+    openModal('SETTINGS & CLOUD SYNC', '設定・管理者ロック・バックアップ', `
       <div class="card card-muted" style="padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; font-size:13px; margin-bottom:8px;">1. あなたの名前 ＆ 学校の合言葉（PIN）</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <div style="font-weight:700; font-size:13px;">1. あなたの名前（担当者名）</div>
+          <span class="badge ${admin ? 'badge-ok' : 'badge-neutral'}">${admin ? '管理者モードON' : '一般メンバー'}</span>
+        </div>
         <div class="form-grid">
-          <div class="field"><label>あなたの名前</label><input class="input" id="setMyName" value="${profile.name || ''}" placeholder="例：佐藤さん"></div>
-          <div class="field"><label>合言葉PIN（空＝なし）</label><input class="input" id="setPin" value="${ac.accessPin || ''}" placeholder="例：2026"></div>
-          <div class="field full"><label>学校・農園名</label><input class="input" id="setSchoolName" value="${ac.schoolName || ''}"></div>
+          <div class="field full"><label>あなたの名前（一致する作物の収穫・削除が可能）</label><input class="input" id="setMyName" value="${profile.name || ''}" placeholder="例：佐藤さん"></div>
+          ${admin ? `
+            <div class="field"><label>学校の合言葉PIN（空＝なし）</label><input class="input" id="setPin" value="${ac.accessPin || ''}" placeholder="例：2026"></div>
+            <div class="field"><label>先生用パスコード</label><input class="input" id="setAdminPin" value="${ac.adminPin || '9999'}" placeholder="例：9999"></div>
+            <div class="field full"><label>学校・農園名</label><input class="input" id="setSchoolName" value="${ac.schoolName || ''}"></div>
+          ` : ''}
         </div>
-        <button class="btn btn-primary btn-sm" style="margin-top:8px;" id="saveBasicSettingsBtn">基本設定を保存</button>
+        <button class="btn btn-primary btn-sm" style="margin-top:8px;" id="saveBasicSettingsBtn">名前・基本設定を保存</button>
       </div>
 
       <div class="card card-muted" style="padding:12px; margin-bottom:12px;">
-        <div style="font-weight:700; font-size:13px; margin-bottom:4px;">2. Googleスプレッドシート共有＆カレンダー自動連携（一番簡単・無料）</div>
-        <p class="muted-text" style="margin:0 0 8px; font-size:11.5px;">GASのウェブアプリURLを貼るだけで、<strong>全員でのデータ共有・スプレッドシート自動記録・カレンダー登録</strong>がすべて動きます。</p>
-        <input class="input" id="gasUrlInput" type="url" value="${ac.gasUrl || ''}" placeholder="https://script.google.com/macros/s/.../exec">
-        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
-          <button class="btn btn-primary btn-sm" id="saveGasUrlBtn">GAS URLを保存・接続</button>
-          <button class="btn btn-soft btn-sm" id="downloadConfigJsBtn">GitHub公開用 config.js を書き出す</button>
-          <button class="btn btn-secondary btn-sm" id="showGasFromSettingsBtn">GASコードを見る</button>
-        </div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:6px;">2. 管理者（先生）ロック</div>
+        ${admin ? `
+          <p class="muted-text" style="margin:0 0 8px; font-size:11.5px;">現在は<strong>管理者モードON</strong>です。他人の作物削除・段の初期化・装置編集ができます。</p>
+          <button class="btn btn-secondary btn-sm" id="lockAdminBtn">管理者モードを終了（ロック）</button>
+        ` : `
+          <p class="muted-text" style="margin:0 0 8px; font-size:11.5px;">他人の作物の削除・装置設定・データ初期化は先生用パスコードでロックされています。</p>
+          <div style="display:flex; gap:6px;">
+            <input class="input" id="adminUnlockInput" type="password" placeholder="先生用パスコード（初期：9999）" style="flex:1;">
+            <button class="btn btn-primary btn-sm" id="unlockAdminBtn">解除</button>
+          </div>
+        `}
       </div>
 
-      <details class="card card-muted" style="padding:12px; margin-bottom:12px;">
-        <summary style="font-weight:700; font-size:12.5px; cursor:pointer; color:var(--ink-muted);">3. （上級者・任意）Firebase リアルタイム同期設定</summary>
-        <p class="muted-text" style="margin:8px 0; font-size:11.5px;">スプレッドシート共有だけでも十分使えます。1秒未満の同時更新が必要な場合のみ設定してください。</p>
-        <textarea class="textarea" id="setFirebaseText" placeholder='const firebaseConfig = {\n  apiKey: "...",\n  projectId: "..."\n};'>${fbPretty}</textarea>
-        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
-          <button class="btn btn-secondary btn-sm" id="connectFirebaseBtn">Firebaseに接続</button>
+      ${admin ? `
+        <div class="card card-muted" style="padding:12px; margin-bottom:12px;">
+          <div style="font-weight:700; font-size:13px; margin-bottom:4px;">3. Googleスプレッドシート＆カレンダー自動連携（任意）</div>
+          <p class="muted-text" style="margin:0 0 8px; font-size:11.5px;">Firebaseで同期中のため必須ではありません。シートにも自動記録したい場合のみGAS URLを貼ります。</p>
+          <input class="input" id="gasUrlInput" type="url" value="${ac.gasUrl || ''}" placeholder="https://script.google.com/macros/s/.../exec">
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+            <button class="btn btn-primary btn-sm" id="saveGasUrlBtn">GAS URLを保存・接続</button>
+            <button class="btn btn-soft btn-sm" id="downloadConfigJsBtn">公開用 config.js を書き出す</button>
+            <button class="btn btn-secondary btn-sm" id="showGasFromSettingsBtn">GASコードを見る</button>
+          </div>
         </div>
-      </details>
+
+        <details class="card card-muted" style="padding:12px; margin-bottom:12px;">
+          <summary style="font-weight:700; font-size:12.5px; cursor:pointer; color:var(--ink-muted);">4. Firebase リアルタイム同期設定（設定済み）</summary>
+          <p class="muted-text" style="margin:8px 0; font-size:11.5px;">すでに config.js に組み込み済みのため普段は操作不要です。</p>
+          <textarea class="textarea" id="setFirebaseText" placeholder='const firebaseConfig = {\n  apiKey: "...",\n  projectId: "..."\n};'>${fbPretty}</textarea>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+            <button class="btn btn-secondary btn-sm" id="connectFirebaseBtn">Firebaseに接続</button>
+          </div>
+        </details>
+      ` : ''}
 
       <div class="card card-muted" style="padding:12px; margin-bottom:0;">
-        <div style="font-weight:700; font-size:13px; margin-bottom:8px;">4. データ初期化・バックアップ</div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:8px;">${admin ? '5' : '3'}. バックアップ${admin ? ' ＆ データ初期化（管理者）' : ''}</div>
         <div style="display:flex; flex-direction:column; gap:7px;">
-          <button class="btn btn-primary btn-sm btn-block" id="startEmptyProdBtn">サンプルを消して空の状態から本番スタート</button>
           <div style="display:flex; gap:6px;">
             <button class="btn btn-soft btn-sm btn-block" id="backupJsonBtn">JSONバックアップ保存</button>
-            <button class="btn btn-secondary btn-sm btn-block" id="restoreJsonBtn">バックアップ復元</button>
+            ${admin ? `<button class="btn btn-secondary btn-sm btn-block" id="restoreJsonBtn">バックアップ復元</button>` : ''}
           </div>
-          <button class="btn btn-secondary btn-sm btn-block" id="restoreSampleBtn">体験用サンプルデータに戻す</button>
+          ${admin ? `
+            <button class="btn btn-primary btn-sm btn-block" id="startEmptyProdBtn">サンプルを消して空の状態から本番スタート</button>
+            <button class="btn btn-secondary btn-sm btn-block" id="restoreSampleBtn">体験用サンプルデータに戻す</button>
+          ` : ''}
         </div>
       </div>
     `);
 
     document.getElementById('saveBasicSettingsBtn').addEventListener('click', () => {
       const nm = document.getElementById('setMyName').value.trim();
-      const pin = document.getElementById('setPin').value.trim();
-      const sName = document.getElementById('setSchoolName').value.trim() || '水耕栽培ラボ';
       if (nm) {
         profile.name = nm;
         document.getElementById('layoutGrowerInput').value = nm;
       }
-      profile.pinVerified = pin || true;
+      if (isAdminUser()) {
+        const pin = document.getElementById('setPin')?.value.trim() || '';
+        const admPin = document.getElementById('setAdminPin')?.value.trim() || '9999';
+        const sName = document.getElementById('setSchoolName')?.value.trim() || '水耕栽培ラボ';
+        profile.pinVerified = pin || true;
+        cloudOverride.accessPin = pin;
+        cloudOverride.adminPin = admPin;
+        cloudOverride.schoolName = sName;
+        saveCloudOverride(cloudOverride);
+      }
       saveProfile(profile);
-      cloudOverride.accessPin = pin;
-      cloudOverride.schoolName = sName;
-      saveCloudOverride(cloudOverride);
       renderHome();
-      showToast('基本設定を保存しました');
+      showToast('設定を保存しました');
     });
 
-    document.getElementById('connectFirebaseBtn').addEventListener('click', async () => {
+    document.getElementById('unlockAdminBtn')?.addEventListener('click', () => {
+      const entered = (document.getElementById('adminUnlockInput')?.value || '').trim();
+      if (entered === ac.adminPin) {
+        profile.isAdmin = true;
+        saveProfile(profile);
+        renderHome();
+        openSettingsModal();
+        showToast('管理者（先生）モードを解除しました');
+      } else {
+        showToast('パスコードが正しくありません');
+      }
+    });
+
+    document.getElementById('lockAdminBtn')?.addEventListener('click', () => {
+      profile.isAdmin = false;
+      saveProfile(profile);
+      renderHome();
+      openSettingsModal();
+      showToast('管理者モードをロックしました');
+    });
+
+    document.getElementById('connectFirebaseBtn')?.addEventListener('click', async () => {
+      if (!requireAdmin('Firebase設定変更')) return;
       const raw = document.getElementById('setFirebaseText').value.trim();
       if (!raw) {
         cloudOverride.firebase = null;
@@ -2855,22 +2952,24 @@
       }
     });
 
-    document.getElementById('downloadConfigJsBtn').addEventListener('click', () => {
-      const raw = document.getElementById('setFirebaseText').value.trim();
+    document.getElementById('downloadConfigJsBtn')?.addEventListener('click', () => {
+      const raw = document.getElementById('setFirebaseText')?.value.trim() || '';
       const parsedFb = raw ? window.SuikoCloud?.parseFirebaseConfigInput(raw) : getActiveConfig().firebase;
       const cfgObj = {
-        schoolName: document.getElementById('setSchoolName').value.trim() || '水耕栽培ラボ',
-        labId: getActiveConfig().labId || 'school-main-rack',
-        accessPin: document.getElementById('setPin').value.trim(),
-        gasUrl: document.getElementById('gasUrlInput').value.trim(),
+        schoolName: document.getElementById('setSchoolName')?.value.trim() || ac.schoolName,
+        labId: ac.labId || 'school-main-rack',
+        accessPin: document.getElementById('setPin')?.value.trim() ?? ac.accessPin,
+        adminPin: document.getElementById('setAdminPin')?.value.trim() || ac.adminPin || '9999',
+        gasUrl: document.getElementById('gasUrlInput')?.value.trim() ?? ac.gasUrl,
         firebase: parsedFb || null
       };
-      const fileText = `// SUIKO 本番公開用 config.js（appフォルダ内の config.js をこのファイルで上書きしてください）\nwindow.SUIKO_CONFIG = ${JSON.stringify(cfgObj, null, 2)};\n`;
+      const fileText = `// SUIKO 本番公開用 config.js（01_アプリ本体フォルダ内の config.js をこのファイルで上書きしてください）\nwindow.SUIKO_CONFIG = ${JSON.stringify(cfgObj, null, 2)};\n`;
       downloadTextFile('config.js', fileText, 'application/javascript;charset=utf-8');
-      showToast('公開用 config.js を書き出しました！appフォルダに上書きして公開してください');
+      showToast('公開用 config.js を書き出しました！');
     });
 
-    document.getElementById('saveGasUrlBtn').addEventListener('click', async () => {
+    document.getElementById('saveGasUrlBtn')?.addEventListener('click', async () => {
+      if (!requireAdmin('GAS連携設定')) return;
       cloudOverride.gasUrl = document.getElementById('gasUrlInput').value.trim();
       saveCloudOverride(cloudOverride);
       renderSchedule();
@@ -2883,9 +2982,11 @@
       }
     });
 
-    document.getElementById('showGasFromSettingsBtn').addEventListener('click', openGasCodeModal);
+    document.getElementById('showGasFromSettingsBtn')?.addEventListener('click', openGasCodeModal);
 
-    document.getElementById('startEmptyProdBtn').addEventListener('click', () => {
+    document.getElementById('startEmptyProdBtn')?.addEventListener('click', () => {
+      if (!requireAdmin('データの全初期化')) return;
+      if (!window.confirm('登録中の栽培データ・収穫ログ・養液ログをすべて消して、空の状態にしますか？（全員の画面に反映されます）')) return;
       const keepDevs = state.devices;
       const keepCustom = state.customCrops;
       state = createEmptyProductionState();
@@ -2896,19 +2997,22 @@
       showToast('空の状態にしました！本番の栽培記録をスタートできます');
     });
 
-    document.getElementById('restoreSampleBtn').addEventListener('click', () => {
+    document.getElementById('restoreSampleBtn')?.addEventListener('click', () => {
+      if (!requireAdmin('サンプルデータ復元')) return;
+      if (!window.confirm('現在のデータを上書きしてサンプルデータに戻しますか？（全員の画面に反映されます）')) return;
       state = createSampleState();
       currentProposal = null;
       saveState(); closeModal(); renderAll();
       showToast('3段ラックのサンプルデータに戻しました');
     });
 
-    document.getElementById('backupJsonBtn').addEventListener('click', () => {
+    document.getElementById('backupJsonBtn')?.addEventListener('click', () => {
       downloadTextFile(`suiko_backup_${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json;charset=utf-8');
       showToast('バックアップJSONを保存しました');
     });
 
-    document.getElementById('restoreJsonBtn').addEventListener('click', () => {
+    document.getElementById('restoreJsonBtn')?.addEventListener('click', () => {
+      if (!requireAdmin('バックアップ復元')) return;
       document.getElementById('restoreFileInput').click();
     });
   }
@@ -3118,9 +3222,9 @@ function addEventOnce_(cal, title, dateStr) {
         openSettingsModal();
       }
     });
-    document.getElementById('homeAddDeviceBtn').addEventListener('click', () => openDeviceEditorModal(null));
-    document.getElementById('addDeviceBtn').addEventListener('click', () => openDeviceEditorModal(null));
-    document.getElementById('editDeviceBtn').addEventListener('click', () => openDeviceEditorModal(getDeviceById(state.activeDeviceId)));
+    document.getElementById('homeAddDeviceBtn').addEventListener('click', () => { if (requireAdmin('段・装置の追加')) openDeviceEditorModal(null); });
+    document.getElementById('addDeviceBtn').addEventListener('click', () => { if (requireAdmin('段・装置の追加')) openDeviceEditorModal(null); });
+    document.getElementById('editDeviceBtn').addEventListener('click', () => { if (requireAdmin('装置設定の変更')) openDeviceEditorModal(getDeviceById(state.activeDeviceId)); });
     document.getElementById('addCustomCropBtn').addEventListener('click', openAddCustomCropModal);
 
     document.getElementById('restoreFileInput').addEventListener('change', (e) => {
@@ -3144,8 +3248,11 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('cropSearchInput').addEventListener('input', (e) => populateLayoutCropSelect(e.target.value));
     document.getElementById('runProposalBtn').addEventListener('click', runOptimalProposal);
     document.getElementById('clearDeviceBtn').addEventListener('click', () => {
+      if (!requireAdmin('この段の全消去')) return;
+      const dev = getDeviceById(state.activeDeviceId);
+      if (!window.confirm(`「${dev.short_name}」の栽培データをすべて空にしますか？（全員の画面に反映されます）`)) return;
       state.batches = state.batches.filter(b => b.deviceId !== state.activeDeviceId);
-      currentProposal = null; saveState(); renderAll();
+      currentProposal = null; highlightedBatchId = null; saveState(); renderAll();
       showToast('選択中の段を空にしました');
     });
 
@@ -3232,12 +3339,42 @@ function addEventOnce_(cal, title, dateStr) {
 
       const delBtn = e.target.closest('[data-delete-batch]');
       if (delBtn) {
+        const targetB = state.batches.find(b => b.id === delBtn.dataset.deleteBatch);
+        if (!canModifyBatch(targetB)) { showToast('他人の栽培データは本人または管理者のみ削除できます'); return; }
+        if (!window.confirm('この栽培バッチの登録を削除しますか？（全員の画面からも消えます）')) return;
         state.batches = state.batches.filter(b => b.id !== delBtn.dataset.deleteBatch);
+        if (highlightedBatchId === delBtn.dataset.deleteBatch) highlightedBatchId = null;
         saveState(); closeModal(); renderAll(); showToast('登録を削除しました'); return;
+      }
+
+      const hlBatch = e.target.closest('[data-highlight-batch]');
+      if (hlBatch) {
+        const bid = hlBatch.dataset.highlightBatch;
+        highlightedBatchId = (highlightedBatchId === bid) ? null : bid;
+        renderPanelMap();
+        return;
+      }
+
+      const locateBatch = e.target.closest('[data-locate-batch]');
+      if (locateBatch) {
+        const targetB = state.batches.find(b => b.id === locateBatch.dataset.locateBatch);
+        if (targetB) {
+          closeModal();
+          state.activeDeviceId = targetB.deviceId;
+          highlightedBatchId = targetB.id;
+          currentProposal = null;
+          renderDeviceSwitcher();
+          renderPanelMap();
+          populateLayoutCropSelect(document.getElementById('cropSearchInput').value);
+          renderProposalResult();
+          switchTab('layout');
+        }
+        return;
       }
 
       const delCustom = e.target.closest('[data-delete-custom-crop]');
       if (delCustom) {
+        if (!requireAdmin('追加品種の削除')) return;
         const cid = delCustom.dataset.deleteCustomCrop;
         state.customCrops = state.customCrops.filter(c => c.id !== cid);
         state.batches = state.batches.filter(b => b.cropId !== cid);
