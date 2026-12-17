@@ -1656,3 +1656,262 @@ body.mobile-frame-mode .symptom-grid.visual-list {
   opacity: 0.78;
   font-weight: 500;
 }
+
+/* 3D Interactive 3-Tier Rack View */
+.view-toggle {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.view-toggle-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.view-toggle-btn.active {
+  background: var(--brand);
+  color: #fff;
+}
+
+.rack3d-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.rack3d-toolbar .quick-kw.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.rack3d-viewport {
+  width: 100%;
+  height: 310px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 25%, #FFFFFF 0%, #EEF2EE 75%, #E3E9E4 100%);
+  border: 1px solid var(--border);
+  perspective: 960px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.rack3d-viewport:active {
+  cursor: grabbing;
+}
+
+.rack3d-scene {
+  width: 240px;
+  height: 230px;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.18s ease-out;
+}
+
+.rack3d-scene.dragging {
+  transition: none;
+}
+
+.rack3d-post {
+  position: absolute;
+  width: 6px;
+  height: 224px;
+  background: linear-gradient(180deg, #9AA39D, #6F7A73);
+  border-radius: 3px;
+  top: 4px;
+  pointer-events: none;
+}
+
+.rack3d-tier {
+  position: absolute;
+  left: 0;
+  width: 240px;
+  height: 132px;
+  transform-style: preserve-3d;
+  cursor: pointer;
+}
+
+.rack3d-led {
+  position: absolute;
+  left: 16px;
+  top: 52px;
+  width: 208px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #FFFDF4, #FFF7D6, #FFFDF4);
+  border: 1px solid #DFD7B8;
+  box-shadow: 0 8px 22px rgba(255, 224, 130, 0.72), 0 0 8px rgba(255, 245, 200, 0.9);
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+
+.rack3d-tray {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: #F6F5F0;
+  border: 2px solid #BFC6BE;
+  box-shadow: 0 8px 16px rgba(26, 36, 31, 0.14);
+  transform: rotateX(90deg);
+  transform-style: preserve-3d;
+  padding: 8px;
+  display: grid;
+  gap: 3px;
+  align-items: center;
+  justify-items: center;
+}
+
+.rack3d-tray.aero {
+  background: #FFFFFF;
+  border-color: #8CAAB6;
+}
+
+.rack3d-tray.nft {
+  background: #F4F3EE;
+  border-color: #B47E73;
+}
+
+.rack3d-hole {
+  width: 100%;
+  height: 100%;
+  max-width: 12px;
+  max-height: 12px;
+  border-radius: 50%;
+  background: rgba(180, 185, 178, 0.35);
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+.rack3d-tray.nft .rack3d-hole {
+  border: 1px solid rgba(200, 93, 78, 0.55);
+  background: rgba(255, 245, 243, 0.8);
+}
+
+.rack3d-plant {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  border-radius: 6px 6px 2px 2px;
+  transform-origin: bottom center;
+  transform: translate(-50%, -100%) rotateX(-90deg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+.rack3d-plant::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -2px;
+  right: -2px;
+  height: 7px;
+  border-radius: 50%;
+  background: inherit;
+  filter: brightness(1.16);
+}
+
+.rack3d-label {
+  position: absolute;
+  right: -8px;
+  top: 44px;
+  transform: translateX(100%);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.rack3d-label small {
+  display: block;
+  font-weight: 500;
+  font-size: 9px;
+  color: var(--ink-muted);
+}
+
+.rack3d-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* Shortage Solver Box */
+.shortage-box {
+  background: #FFF9EE;
+  border: 1px solid #E8CFA2;
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin: 10px 0;
+  font-size: 12.5px;
+}
+
+.shortage-plan {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-top: 7px;
+}
+
+/* Quantitative Management Output */
+.quant-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.quant-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 11px;
+}
+
+.quant-kpi span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.quant-kpi strong {
+  display: block;
+  font-size: 17px;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.quant-kpi small {
+  font-size: 11px;
+  color: var(--ink-muted);
+}

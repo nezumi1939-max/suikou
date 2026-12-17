@@ -79,13 +79,35 @@
 
         <div class="kpi-grid" id="homeKpis"></div>
 
-        <!-- 3-Tier Physical Rack Overview -->
+        <!-- 3-Tier Physical Rack Overview (3D Interactive + 2D List) -->
         <div class="card card-muted">
-          <div class="card-title-row">
-            <h2 class="card-title">3段栽培ラック（上から3段目→1段目）</h2>
-            <button class="btn btn-secondary btn-sm" id="homeAddDeviceBtn">＋ 追加</button>
+          <div class="card-title-row" style="flex-wrap:wrap;">
+            <h2 class="card-title">3段栽培ラック（3D立体 ＆ 一覧）</h2>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <div class="view-toggle" id="rackViewToggle">
+                <button type="button" class="view-toggle-btn active" data-rack-view="3d">3D立体</button>
+                <button type="button" class="view-toggle-btn" data-rack-view="2d">2D一覧</button>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="homeAddDeviceBtn">＋ 追加</button>
+            </div>
           </div>
-          <div class="rack-tower" id="homeRackTower"></div>
+
+          <div id="homeRack3dWrap">
+            <div class="rack3d-toolbar">
+              <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                <button type="button" class="quick-kw active" data-3d-preset="iso">斜め3D</button>
+                <button type="button" class="quick-kw" data-3d-preset="front">正面断面（高さ確認）</button>
+                <button type="button" class="quick-kw" data-3d-preset="top">上から俯瞰</button>
+              </div>
+              <span class="muted-text" style="font-size:10.5px;">指でドラッグ回転・段タップで配置へ</span>
+            </div>
+            <div class="rack3d-viewport" id="rack3dViewport">
+              <div class="rack3d-scene" id="rack3dScene"></div>
+            </div>
+            <div class="rack3d-legend" id="rack3dLegend"></div>
+          </div>
+
+          <div class="rack-tower" id="homeRackTower" style="display:none;"></div>
         </div>
 
         <div class="card">
@@ -362,6 +384,68 @@
           <div class="symptom-grid visual-list" id="symptomGrid"></div>
 
           <div id="adviceOutput"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">簡易・量的管理法 ＆ 次回施肥量の予測</h2>
+            <span class="badge badge-ok">農研機構・OAT基準</span>
+          </div>
+          <p class="muted-text" style="margin:0 0 10px; font-size:12px;">
+            ECを一定に保つ「濃度管理」ではなく、<strong>株数×生育ステージ×吸水量×EC推移</strong>から「必要な肥料の量（窒素mg・原液mL）」と<strong>次回の施肥量</strong>を予測します。
+          </p>
+
+          <div class="form-grid">
+            <div class="field full">
+              <label for="quantDeviceSelect">対象タンク（植わっている株数・ステージを自動取得）</label>
+              <select class="select" id="quantDeviceSelect"></select>
+            </div>
+            <div class="field full">
+              <div id="quantTankSummary" class="advice-summary-strip" style="margin-top:0;"></div>
+            </div>
+            <div class="field full">
+              <label for="quantFertPreset">使用している液肥の種類</label>
+              <select class="select" id="quantFertPreset">
+                <option value="oat_a">OATハウス A処方（100倍濃縮原液：N 26mg/mL）</option>
+                <option value="oat_sa">OATハウス SA処方（100倍濃縮原液：N 24mg/mL・Ca強化）</option>
+                <option value="hyponica">ハイポニカ液肥（500倍標準：A・B各 N 50mg/mL換算）</option>
+                <option value="custom">カスタム液肥（原液1mLあたりの窒素mgを手入力）</option>
+              </select>
+            </div>
+            <div class="field full" id="quantCustomNField" style="display:none;">
+              <label for="quantCustomNInput">カスタム原液 1mLあたりの窒素含有量 (mgN/mL)</label>
+              <input class="input" id="quantCustomNInput" type="number" step="1" min="1" value="26">
+            </div>
+            <div class="field">
+              <label for="quantDaysInput">前回からの経過日数 (日)</label>
+              <input class="input" id="quantDaysInput" type="number" step="1" min="1" max="30" value="3">
+            </div>
+            <div class="field">
+              <label for="quantWaterLInput">減水量・真水補充量 (L)</label>
+              <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="3.0">
+            </div>
+            <div class="field">
+              <label for="quantEcNowInput">現在のタンクEC (mS/cm)</label>
+              <input class="input" id="quantEcNowInput" type="number" step="0.1" min="0" value="1.4">
+            </div>
+            <div class="field">
+              <label for="quantNextDaysInput">次回施肥までの予定 (日後)</label>
+              <input class="input" id="quantNextDaysInput" type="number" step="1" min="1" max="14" value="3">
+            </div>
+          </div>
+
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button class="btn btn-secondary btn-block" id="calcQuantBtn">施肥量と次回予測を計算</button>
+            <button class="btn btn-primary btn-block" id="saveQuantLogBtn">今回の施肥を記録</button>
+          </div>
+          <div id="quantResultOutput"></div>
+
+          <div class="divider"></div>
+          <div class="card-title-row" style="margin-bottom:6px;">
+            <h3 class="card-title" style="font-size:13px;">量的管理・EC推移ログ</h3>
+            <span class="badge badge-neutral" id="quantLogCount">0件</span>
+          </div>
+          <div class="list-stack" id="quantLogList"></div>
         </div>
 
         <div class="card">

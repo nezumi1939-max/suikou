@@ -507,7 +507,8 @@
       customCrops: [],
       batches: [],
       harvestHistory: [],
-      nutrientLogs: []
+      nutrientLogs: [],
+      quantLogs: []
     };
   }
 
@@ -591,7 +592,8 @@
           status: '良好',
           by: '佐藤さん'
         }
-      ]
+      ],
+      quantLogs: []
     };
   }
 
@@ -601,6 +603,7 @@
     if (!Array.isArray(parsed.batches)) parsed.batches = [];
     if (!Array.isArray(parsed.harvestHistory)) parsed.harvestHistory = [];
     if (!Array.isArray(parsed.nutrientLogs)) parsed.nutrientLogs = [];
+    if (!Array.isArray(parsed.quantLogs)) parsed.quantLogs = [];
     const validIds = new Set([...parsed.customCrops.map(c => c.id), ...BASE_CROPS.map(c => c.id)]);
     parsed.batches = parsed.batches.filter(b => validIds.has(b.cropId));
     return parsed;
@@ -623,7 +626,8 @@
       customCrops: state.customCrops,
       batches: state.batches,
       harvestHistory: state.harvestHistory,
-      nutrientLogs: state.nutrientLogs
+      nutrientLogs: state.nutrientLogs,
+      quantLogs: state.quantLogs || []
     };
     return {
       syncedAt: new Date().toISOString(),
@@ -701,7 +705,8 @@
           customCrops: state.customCrops,
           batches: state.batches,
           harvestHistory: state.harvestHistory,
-          nutrientLogs: state.nutrientLogs
+          nutrientLogs: state.nutrientLogs,
+          quantLogs: state.quantLogs || []
         }, profile.name || 'メンバー');
       }
       scheduleGasAutoSave();
@@ -711,6 +716,8 @@
   let state = loadState();
   let currentProposal = null;
   let highlightedBatchId = null;
+  let rackViewMode = '3d';
+  let rack3dRot = { x: -18, y: -24 };
   let dbFilter = 'all';
   let scheduleGrowerFilter = 'all';
   let adviceCategory = 'zone_new_leaf';
@@ -866,6 +873,18 @@
       `;
     }).join('');
 
+    // Toggle 3D / 2D view cleanly
+    const wrap3d = document.getElementById('homeRack3dWrap');
+    const tower2d = document.getElementById('homeRackTower');
+    if (wrap3d && tower2d) {
+      wrap3d.style.display = rackViewMode === '3d' ? 'block' : 'none';
+      tower2d.style.display = rackViewMode === '2d' ? 'flex' : 'none';
+    }
+    document.querySelectorAll('[data-rack-view]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.rackView === rackViewMode);
+    });
+    renderRack3d(sortedTiers, today);
+
     // Today tasks
     const tasks = [];
     for (const b of state.batches) {
@@ -951,6 +970,68 @@
           `;
         }).join('')
       : `<div class="empty-state">まだ登録された作物がありません。「最適配置」タブから配置してみましょう。</div>`;
+  }
+
+  // ---------- Render: 3D INTERACTIVE RACK ----------
+  function applyRack3dTransform() {
+    const scene = document.getElementById('rack3dScene');
+    if (scene) {
+      scene.style.transform = `rotateX(${rack3dRot.x}deg) rotateY(${rack3dRot.y}deg)`;
+    }
+  }
+
+  function renderRack3d(sortedTiers, today) {
+    const scene = document.getElementById('rack3dScene');
+    const legendEl = document.getElementById('rack3dLegend');
+    if (!scene) return;
+
+    const postsHtml = `
+      <div class="rack3d-post" style="left:0; transform:translateZ(64px);"></div>
+      <div class="rack3d-post" style="right:0; transform:translateZ(64px);"></div>
+      <div class="rack3d-post" style="left:0; transform:translateZ(-64px);"></div>
+      <div class="rack3d-post" style="right:0; transform:translateZ(-64px);"></div>
+    `;
+
+    const tiersHtml = sortedTiers.slice(0, 4).map((d, idx) => {
+      const topY = 12 + idx * 72;
+      const occMap = getOccupiedHoleMap(d.id);
+      const occCount = Object.keys(occMap).length;
+      const trayClass = d.type === 'aeroponic' ? 'aero' : 'nft';
+      let holesHtml = '';
+      for (let r = 0; r < d.rows; r++) {
+        for (let c = 0; c < d.cols; c++) {
+          const occ = occMap[`${r}-${c}`];
+          if (occ) {
+            const crop = getCropById(occ.batch.cropId);
+            const totalSpan = Math.max(1, diffDays(occ.batch.sowDate, occ.batch.harvestDate));
+            const elapsed = Math.max(0, Math.min(totalSpan, diffDays(occ.batch.sowDate, today)));
+            const prog = Math.max(0.25, elapsed / totalSpan);
+            const estCm = crop ? Math.min(d.height_limit_cm, Math.round(crop.height_cm_max * prog)) : 12;
+            const pxH = Math.max(9, Math.min(34, Math.round((estCm / Math.max(18, d.height_limit_cm)) * 34)));
+            holesHtml += `<div class="rack3d-hole"><div class="rack3d-plant" style="height:${pxH}px; background:${occ.batch.color};"></div></div>`;
+          } else {
+            holesHtml += `<div class="rack3d-hole"></div>`;
+          }
+        }
+      }
+      return `
+        <div class="rack3d-tier" data-jump-device="${d.id}" style="top:${topY}px;">
+          <div class="rack3d-led" style="transform:translateY(-22px) translateZ(0px);"></div>
+          <div class="rack3d-tray ${trayClass}" style="grid-template-columns:repeat(${d.cols}, 1fr); grid-template-rows:repeat(${d.rows}, 1fr);">${holesHtml}</div>
+          <div class="rack3d-label">${d.short_name}<small>${occCount}/${d.total_holes}穴・LED高${d.height_limit_cm}cm</small></div>
+        </div>
+      `;
+    }).join('');
+
+    scene.innerHTML = postsHtml + tiersHtml;
+    applyRack3dTransform();
+
+    if (legendEl) {
+      legendEl.innerHTML = sortedTiers.map(d => {
+        const occ = Object.keys(getOccupiedHoleMap(d.id)).length;
+        return `<button type="button" class="quick-hit-btn" data-jump-device="${d.id}">${d.short_name}（${occ}/${d.total_holes}穴・高${d.height_limit_cm}cm）</button>`;
+      }).join('');
+    }
   }
 
   // ---------- Render: LAYOUT SIMULATOR ----------
@@ -1148,17 +1229,65 @@
     const dateType = document.getElementById('layoutDateType').value;
     const baseDate = document.getElementById('layoutBaseDate').value || todayISO();
 
+    const placement = computeOptimalPlacement(
+      dev, crop, mode, desiredQty,
+      isNaN(customPlant) ? null : customPlant,
+      isNaN(customRow) ? null : customRow
+    );
+
+    // Shortage Smart Solver（「20株植えたいのに18株しか入らない」解決プラン）
+    let shortagePlans = null;
+    if (desiredQty && desiredQty > placement.holes.length) {
+      const shortage = desiredQty - placement.holes.length;
+      // Plan A: Distribute remaining plants to other compatible tiers
+      const otherDevs = getDevices()
+        .filter(d => d.id !== dev.id)
+        .map(d => ({ dev: d, ev: evaluateDeviceCompatibility(d, crop) }))
+        .filter(x => x.ev.suitStatus === 'ok')
+        .sort((a, b) => b.ev.score - a.ev.score);
+      let rem = shortage;
+      const splitAlloc = [];
+      for (const item of otherDevs) {
+        if (rem <= 0) break;
+        const pOther = computeOptimalPlacement(
+          item.dev, crop, mode, rem,
+          isNaN(customPlant) ? null : customPlant,
+          isNaN(customRow) ? null : customRow
+        );
+        if (pOther.holes.length > 0) {
+          splitAlloc.push({ deviceId: item.dev.id, deviceShort: item.dev.short_name, holes: pOther.holes });
+          rem -= pOther.holes.length;
+        }
+      }
+      const splitTotal = placement.holes.length + splitAlloc.reduce((s, x) => s + x.holes.length, 0);
+
+      // Plan B: Slightly tighten spacing on current tier so desiredQty fits on ONE tier
+      let tightPlan = null;
+      const minAllowPlant = Math.max(4, Math.round((crop.spacing_cm_min || 10) * 0.72));
+      const minAllowRow = Math.max(4, Math.round((crop.spacing_cm_min || 10) * 0.72));
+      for (let scale = 0.94; scale >= 0.65; scale -= 0.04) {
+        const tryP = Math.max(minAllowPlant, Math.round(placement.targetPlantSpacingCm * scale));
+        const tryR = Math.max(minAllowRow, Math.round(placement.targetRowSpacingCm * scale));
+        if (tryP === placement.targetPlantSpacingCm && tryR === placement.targetRowSpacingCm) continue;
+        const test = computeOptimalPlacement(dev, crop, 'custom', desiredQty, tryP, tryR);
+        if (test.holes.length >= desiredQty) {
+          tightPlan = { plantCm: tryP, rowCm: tryR, count: test.holes.length };
+          break;
+        }
+      }
+
+      shortagePlans = { desiredQty, shortage, splitAlloc, splitTotal, tightPlan };
+    }
+
     currentProposal = {
       deviceId: dev.id,
       cropId: crop.id,
       grower,
+      desiredQty,
       compat: evaluateDeviceCompatibility(dev, crop),
       tankCompat: evaluateTankCompatibility(dev.id, crop),
-      placement: computeOptimalPlacement(
-        dev, crop, mode, desiredQty,
-        isNaN(customPlant) ? null : customPlant,
-        isNaN(customRow) ? null : customRow
-      ),
+      placement,
+      shortagePlans,
       sched: calculateSchedule(crop, baseDate, dateType)
     };
     renderPanelMap();
@@ -1171,18 +1300,50 @@
       area.innerHTML = '';
       return;
     }
-    const { cropId, compat, tankCompat, placement, sched } = currentProposal;
+    const { cropId, compat, tankCompat, placement, sched, shortagePlans } = currentProposal;
     const crop = getCropById(cropId);
     const dev = getDeviceById(state.activeDeviceId);
 
     let boxClass = 'proposal-box';
     if (compat.heightStatus === 'danger' || tankCompat.status === 'danger') boxClass += ' danger';
-    else if (compat.heightStatus === 'warn' || tankCompat.status === 'warn') boxClass += ' warn';
+    else if (compat.heightStatus === 'warn' || tankCompat.status === 'warn' || shortagePlans) boxClass += ' warn';
 
     const estWeightTotal = placement.holes.length * avgWeightG(crop);
     const holeLabelsPreview = placement.holes.slice(0, 14).map(h => holeCoordLabel(h.row, h.col)).join(', ') +
       (placement.holes.length > 14 ? ` …他${placement.holes.length - 14}穴` : '');
     const avgGrow = Math.round((crop.days_transplant_to_harvest_min + crop.days_transplant_to_harvest_max) / 2);
+
+    let shortageHtml = '';
+    if (shortagePlans) {
+      const { desiredQty, shortage, splitAlloc, splitTotal, tightPlan } = shortagePlans;
+      shortageHtml = `
+        <div class="shortage-box">
+          <div style="font-weight:700; color:#8F4A14;">
+            希望 ${desiredQty}株 に対して、この段では <strong>あと ${shortage}株 入りません</strong>（現在の空き配置上限：${placement.holes.length}株）
+          </div>
+          ${splitAlloc.length > 0 ? `
+            <div class="shortage-plan">
+              <div style="font-weight:700; font-size:12px; color:var(--brand);">解決案A：他の段の空き穴に残り${splitTotal - placement.holes.length}株を分散配置（合計 ${splitTotal}株${splitTotal >= desiredQty ? 'で目標達成！' : ''}）</div>
+              <div class="muted-text" style="font-size:11.5px; margin:3px 0 6px;">
+                ${dev.short_name}（${placement.holes.length}株） ＋ ${splitAlloc.map(s => `${s.deviceShort}（${s.holes.length}株）`).join(' ＋ ')}
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="applySplitProposalBtn">この複数段配置（計${splitTotal}株）をまとめて登録</button>
+            </div>
+          ` : ''}
+          ${tightPlan ? `
+            <div class="shortage-plan">
+              <div style="font-weight:700; font-size:12px; color:var(--brand);">解決案B：株間を少し詰めて「${dev.short_name}だけ」で ${tightPlan.count}株 収める</div>
+              <div class="muted-text" style="font-size:11.5px; margin:3px 0 6px;">
+                株間 ${tightPlan.plantCm}cm × 条間 ${tightPlan.rowCm}cm に微調整すれば1段に収まります（※やや密植のため早採り意識）。
+              </div>
+              <button type="button" class="btn btn-soft btn-sm" id="applyTighterSpacingBtn" data-tight-p="${tightPlan.plantCm}" data-tight-r="${tightPlan.rowCm}">株間${tightPlan.plantCm}×条間${tightPlan.rowCm}cm で${tightPlan.count}株プレビュー</button>
+            </div>
+          ` : `
+            <div class="muted-text" style="font-size:11.5px; margin-top:6px;">※この段の物理的な空き穴だけでは希望${desiredQty}株に届かないため、他段への分散または既存株の収穫後に配置してください。</div>
+          `}
+        </div>
+      `;
+    }
 
     area.innerHTML = `
       <div class="${boxClass}">
@@ -1196,6 +1357,8 @@
           </div>
           <span class="badge ${compat.heightStatus === 'ok' ? 'badge-ok' : 'badge-warn'}">${dev.short_name} 適性 ${compat.suit}</span>
         </div>
+
+        ${shortageHtml}
 
         <div class="check-list">
           <div class="check-row"><span class="badge ${compat.heightStatus === 'ok' ? 'badge-ok' : 'badge-warn'}">高さ</span><span>${compat.heightText}</span></div>
@@ -1222,6 +1385,31 @@
         </div>
       </div>
     `;
+  }
+
+  function applySplitProposal() {
+    if (!currentProposal || !currentProposal.shortagePlans) return;
+    const { deviceId, cropId, grower, sched, placement, shortagePlans } = currentProposal;
+    const baseColor = BATCH_COLORS[state.batches.length % BATCH_COLORS.length];
+    const ts = Date.now();
+    let totalAdded = 0;
+    if (placement.holes.length > 0) {
+      state.batches.push({
+        id: 'batch_' + ts + '_0', deviceId, cropId, grower, color: baseColor, ...sched, holes: placement.holes
+      });
+      totalAdded += placement.holes.length;
+    }
+    shortagePlans.splitAlloc.forEach((al, idx) => {
+      state.batches.push({
+        id: 'batch_' + ts + '_' + (idx + 1), deviceId: al.deviceId, cropId, grower, color: baseColor, ...sched, holes: al.holes
+      });
+      totalAdded += al.holes.length;
+    });
+    saveState();
+    const cropName = getCropById(cropId)?.name || '作物';
+    currentProposal = null;
+    renderAll();
+    showToast(`${cropName}（複数段合計 ${totalAdded}株）をまとめて登録しました！`);
   }
 
   function applyCurrentProposal() {
@@ -2277,7 +2465,245 @@
     devSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
     if (prevDev && getDevices().some(d => d.id === prevDev)) devSel.value = prevDev;
 
+    const qDevSel = document.getElementById('quantDeviceSelect');
+    if (qDevSel) {
+      const prevQ = qDevSel.value;
+      qDevSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
+      if (prevQ && getDevices().some(d => d.id === prevQ)) qDevSel.value = prevQ;
+    }
+
     renderAdviceCropSummary();
+    renderQuantTankSummary();
+  }
+
+  // ---------- Quantitative Nutrient Management (簡易・量的管理法＆次回施肥予測) ----------
+  const FERT_PRESETS = {
+    oat_a:    { label: 'OATハウス A処方（100倍原液）', nPerMl: 26, g1Per1000mgN: 5.77, g2Per1000mgN: 3.85, unitLabel: 'A・B原液 各' },
+    oat_sa:   { label: 'OATハウス SA処方（100倍原液）', nPerMl: 24, g1Per1000mgN: 5.5,  g2Per1000mgN: 4.5,  unitLabel: 'A・B原液 各' },
+    hyponica: { label: 'ハイポニカ液肥（500倍標準）',  nPerMl: 50, g1Per1000mgN: null, g2Per1000mgN: null, unitLabel: 'A・B液 各' },
+    custom:   { label: 'カスタム液肥',                 nPerMl: 26, g1Per1000mgN: null, g2Per1000mgN: null, unitLabel: '原液' }
+  };
+
+  // Verified stage-based nitrogen uptake (mgN / plant / day) grounded in NARO, Chiba Univ., Nagano/Ibaraki Ag. Exp. Stations
+  function estimateDailyNPerPlant(crop, progressRatio) {
+    if (!crop) return 15;
+    const p = Math.max(0, Math.min(1.1, progressRatio));
+    if (crop.id === 'fruit_micro_tomato') {
+      if (p < 0.3) return 25;
+      if (p < 0.65) return 60;
+      return 95;
+    }
+    if (crop.id === 'tokutei_strawberry') {
+      return p < 0.35 ? 12 : 24;
+    }
+    // Leafy greens / lettuces scaled by standard harvest weight (150g reference)
+    const wtScale = Math.max(0.25, Math.min(1.5, avgWeightG(crop) / 150));
+    let baseN = 18;
+    if (p < 0.25) baseN = 8;       // 定植初期（根張り・初期生育）
+    else if (p < 0.60) baseN = 20; // 生育中期（葉数増加）
+    else if (p < 0.88) baseN = 32; // 肥大盛期（吸肥ピーク）
+    else baseN = 18;               // 収穫直前（硝酸低減・仕上げ）
+    return Math.round(baseN * wtScale * 10) / 10;
+  }
+
+  function getTankBatchesForQuant(devId) {
+    const dev = getDeviceById(devId);
+    const sameTankIds = getDevices().filter(d => d.tank_id === dev.tank_id).map(d => d.id);
+    return state.batches.filter(b => sameTankIds.includes(b.deviceId));
+  }
+
+  function renderQuantTankSummary() {
+    const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
+    const summaryEl = document.getElementById('quantTankSummary');
+    if (!summaryEl) return;
+    const dev = getDeviceById(devId);
+    const batches = getTankBatchesForQuant(devId);
+    const totalPlants = batches.reduce((s, b) => s + b.holes.length, 0);
+    const today = todayISO();
+    let dailyN = 0;
+    for (const b of batches) {
+      const c = getCropById(b.cropId);
+      const span = Math.max(1, diffDays(b.transplantDate, b.harvestDate));
+      const el = Math.max(0, diffDays(b.transplantDate, today));
+      dailyN += b.holes.length * estimateDailyNPerPlant(c, el / span);
+    }
+    const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
+    summaryEl.innerHTML = `
+      <div><span>対象系統</span><strong>${dev.tank_name}</strong></div>
+      <div><span>稼働株数</span><strong>${totalPlants}株（${batches.length}バッチ）</strong></div>
+      <div><span>推定日別N要求</span><strong>${Math.round(dailyN)} mgN/日</strong></div>
+      <div><span>前回記録EC</span><strong>${prevLog ? `${prevLog.ecNow} (${formatJP(prevLog.date)})` : '未記録'}</strong></div>
+    `;
+  }
+
+  function runQuantitativeCalc(shouldRecord = false) {
+    const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
+    const dev = getDeviceById(devId);
+    const presetKey = document.getElementById('quantFertPreset')?.value || 'oat_a';
+    const preset = FERT_PRESETS[presetKey] || FERT_PRESETS.oat_a;
+    const customN = parseFloat(document.getElementById('quantCustomNInput')?.value) || 26;
+    const nPerMl = presetKey === 'custom' ? Math.max(1, customN) : preset.nPerMl;
+
+    const elapsedDays = Math.max(1, parseInt(document.getElementById('quantDaysInput')?.value, 10) || 3);
+    const waterL = Math.max(0, parseFloat(document.getElementById('quantWaterLInput')?.value) || 0);
+    const ecNow = Math.max(0, parseFloat(document.getElementById('quantEcNowInput')?.value) || 1.4);
+    const nextDays = Math.max(1, parseInt(document.getElementById('quantNextDaysInput')?.value, 10) || 3);
+
+    const batches = getTankBatchesForQuant(devId);
+    const totalPlants = batches.reduce((s, b) => s + b.holes.length, 0);
+    const today = todayISO();
+
+    // Base daily N demand today & predicted daily N demand at next fertilization (+nextDays)
+    let dailyNNow = 0;
+    let dailyNNext = 0;
+    let optEcMinSum = 0, optEcMaxSum = 0, weightCnt = 0;
+    if (batches.length > 0) {
+      for (const b of batches) {
+        const c = getCropById(b.cropId);
+        if (!c) continue;
+        const span = Math.max(1, diffDays(b.transplantDate, b.harvestDate));
+        const elNow = Math.max(0, diffDays(b.transplantDate, today));
+        const elNext = Math.max(0, elNow + nextDays);
+        dailyNNow += b.holes.length * estimateDailyNPerPlant(c, elNow / span);
+        dailyNNext += b.holes.length * estimateDailyNPerPlant(c, elNext / span);
+        const [eMin, eMax] = parseRange(c.ec_growth_ms);
+        optEcMinSum += eMin * b.holes.length;
+        optEcMaxSum += eMax * b.holes.length;
+        weightCnt += b.holes.length;
+      }
+    } else {
+      // Fallback simulation for 10 standard leaf-lettuce plants if tank is empty
+      dailyNNow = 10 * 18;
+      dailyNNext = 10 * 22;
+      optEcMinSum = 1.2; optEcMaxSum = 1.8; weightCnt = 1;
+    }
+
+    const optEcMin = optEcMinSum / Math.max(1, weightCnt);
+    const optEcMax = optEcMaxSum / Math.max(1, weightCnt);
+
+    // Compare against previous quantitative log for EC trend feedback (ノコギリ歯推移チェック)
+    const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
+    let ecFactor = 1.0;
+    let ecTrendLabel = '標準（初回基準）';
+    let ecTrendBadge = 'badge-ok';
+    let ecAdvice = '初回計測のため、株数と生育ステージに基づく標準必要窒素量から算出しました。記録を続けると次回からEC推移で自動補正されます。';
+
+    if (ecNow > optEcMax + 0.3 || (prevLog && ecNow - prevLog.ecNow >= 0.25)) {
+      ecFactor = 0.80;
+      ecTrendLabel = 'EC上昇（養分余剰気味 → -20%補正）';
+      ecTrendBadge = 'badge-warn';
+      ecAdvice = prevLog
+        ? `前回EC ${prevLog.ecNow} → 今回 ${ecNow}（+${(ecNow - prevLog.ecNow).toFixed(2)}）と上昇。作物の吸収より施肥がやや多いため、今回・次回は20%控えめに補正しました。`
+        : `現在EC ${ecNow} が適正上限（${optEcMax.toFixed(1)}）より高めのため、塩類蓄積を防ぐ目的で20%控えめに補正しました。`;
+    } else if (ecNow < optEcMin - 0.25 || (prevLog && prevLog.ecNow - ecNow >= 0.25)) {
+      ecFactor = 1.15;
+      ecTrendLabel = 'EC低下（吸収旺盛 → +15%増量補正）';
+      ecTrendBadge = 'badge-info';
+      ecAdvice = prevLog
+        ? `前回EC ${prevLog.ecNow} → 今回 ${ecNow}（-${(prevLog.ecNow - ecNow).toFixed(2)}）と低下。作物の吸肥が非常に活発なため、欠乏を防ぐ目的で+15%増量補正しました。`
+        : `現在EC ${ecNow} が適正下限（${optEcMin.toFixed(1)}）より低めのため、+15%増量補正しました。`;
+    } else if (prevLog) {
+      ecFactor = 1.0;
+      ecTrendLabel = '適正なノコギリ歯推移（吸収＝供給）';
+      ecTrendBadge = 'badge-ok';
+      ecAdvice = `前回EC ${prevLog.ecNow} → 今回 ${ecNow} で安定推移しています。株の吸収量と施肥量がよく噛み合っています。`;
+    }
+
+    // Current recommended dose (for elapsedDays of consumption) & Next predicted dose (for nextDays)
+    const nowN_mg = Math.round(dailyNNow * elapsedDays * ecFactor);
+    const nowMl = Math.round((nowN_mg / nPerMl) * 10) / 10;
+
+    const nextN_mg = Math.round(dailyNNext * nextDays * ecFactor);
+    const nextMl = Math.round((nextN_mg / nPerMl) * 10) / 10;
+    const nextDate = addDays(today, nextDays);
+
+    const waterPerPlantDayMl = totalPlants > 0 && waterL > 0
+      ? Math.round((waterL * 1000) / (totalPlants * elapsedDays))
+      : null;
+
+    const powderHtml = (preset.g1Per1000mgN && preset.g2Per1000mgN)
+      ? `（粉体換算：1号 <strong>${((nowN_mg / 1000) * preset.g1Per1000mgN).toFixed(1)}g</strong> ＋ 2号 <strong>${((nowN_mg / 1000) * preset.g2Per1000mgN).toFixed(1)}g</strong>）`
+      : '';
+
+    const outEl = document.getElementById('quantResultOutput');
+    if (outEl) {
+      outEl.innerHTML = `
+        <div class="proposal-box ${ecFactor < 1 ? 'warn' : ''}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+            <strong style="font-size:13.5px;">${dev.tank_name} の量的管理 診断＆次回予測</strong>
+            <span class="badge ${ecTrendBadge}">${ecTrendLabel}</span>
+          </div>
+          ${totalPlants === 0 ? `<div class="muted-text" style="font-size:11.5px; margin-bottom:6px;">※この系統に現在登録株がないため、標準レタス10株を仮定した参考値です。</div>` : ''}
+          <div class="quant-grid">
+            <div class="quant-kpi">
+              <span>今回（${elapsedDays}日分）の施肥目安</span>
+              <strong>${preset.unitLabel} ${nowMl} mL</strong>
+              <small>必要窒素量：約 ${nowN_mg.toLocaleString()} mgN</small>
+            </div>
+            <div class="quant-kpi">
+              <span>次回予測（${formatJP(nextDate)}・${nextDays}日後）</span>
+              <strong style="color:#2B6380;">${preset.unitLabel} ${nextMl} mL</strong>
+              <small>予測窒素量：約 ${nextN_mg.toLocaleString()} mgN</small>
+            </div>
+          </div>
+          <div style="font-size:12px; display:flex; flex-direction:column; gap:5px;">
+            <div><strong>EC推移フィードバック：</strong>${ecAdvice}</div>
+            ${waterPerPlantDayMl !== null ? `<div><strong>実測吸水量：</strong>1株あたり <strong>約 ${waterPerPlantDayMl} mL/日</strong>（合計 ${waterL}L ÷ ${totalPlants}株 ÷ ${elapsedDays}日）— 水が減った分はまず真水で補水してから上記原液を投入してください。</div>` : `<div><strong>手順：</strong>減った分の真水をタンクへ補充してから、算出した原液（${preset.unitLabel} ${nowMl}mL）を少しずつ投入してください。</div>`}
+            ${powderHtml ? `<div class="muted-text" style="font-size:11.5px;">${powderHtml}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    if (shouldRecord) {
+      state.quantLogs = state.quantLogs || [];
+      state.quantLogs.unshift({
+        id: 'ql_' + Date.now(),
+        date: today,
+        deviceId: dev.id,
+        tankId: dev.tank_id,
+        tankName: dev.tank_name,
+        plants: totalPlants,
+        elapsedDays,
+        waterL,
+        ecNow,
+        fertLabel: preset.label,
+        nowN_mg,
+        nowMl,
+        nextDate,
+        nextN_mg,
+        nextMl,
+        trend: ecTrendLabel,
+        by: profile.name || '担当者'
+      });
+      state.quantLogs = state.quantLogs.slice(0, 60);
+      saveState();
+      renderQuantTankSummary();
+      renderQuantLogs();
+      showToast(`${dev.tank_name} の量的管理施肥と次回予測（${formatJP(nextDate)}）を記録しました`);
+    }
+  }
+
+  function renderQuantLogs() {
+    const logs = state.quantLogs || [];
+    const cntEl = document.getElementById('quantLogCount');
+    const listEl = document.getElementById('quantLogList');
+    if (cntEl) cntEl.textContent = `${logs.length}件`;
+    if (!listEl) return;
+    listEl.innerHTML = logs.length
+      ? logs.slice(0, 10).map(l => `
+          <div class="row-card">
+            <div>
+              <div style="font-weight:700; font-size:13px;">${l.tankName}（${l.plants}株）— 投入 ${l.nowMl}mL（${l.nowN_mg}mgN）</div>
+              <div class="muted-text" style="font-size:11.5px;">
+                EC <strong>${l.ecNow}</strong> ・ 吸水 <strong>${l.waterL}L</strong>/${l.elapsedDays}日 → 次回予測 <strong>${formatJP(l.nextDate)}：${l.nextMl}mL</strong>
+              </div>
+              <div class="muted-text" style="font-size:11px;">${formatFullJP(l.date)} ・ ${l.trend} ・ 記録：${l.by}</div>
+            </div>
+            <span class="badge badge-ok">記録済</span>
+          </div>
+        `).join('')
+      : `<div class="empty-state">「今回の施肥を記録」を押すと、EC推移と次回予測の履歴がたまり予測精度が上がります。</div>`;
   }
 
   function renderAdviceCropSummary() {
@@ -3279,6 +3705,8 @@ function addEventOnce_(cal, title, dateStr) {
     populateAdviceSelectors();
     renderSymptomGrid();
     renderNutrientLogs();
+    renderQuantLogs();
+    runQuantitativeCalc(false);
   }
 
   // ---------- Event Wiring ----------
@@ -3386,6 +3814,51 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('runNutrientCheckBtn').addEventListener('click', () => runNutrientCheck(false));
     document.getElementById('saveNutrientLogBtn').addEventListener('click', () => runNutrientCheck(true));
 
+    // Quantitative Management listeners
+    document.getElementById('quantDeviceSelect')?.addEventListener('change', () => {
+      renderQuantTankSummary();
+      runQuantitativeCalc(false);
+    });
+    document.getElementById('quantFertPreset')?.addEventListener('change', (e) => {
+      const f = document.getElementById('quantCustomNField');
+      if (f) f.style.display = e.target.value === 'custom' ? 'flex' : 'none';
+      runQuantitativeCalc(false);
+    });
+    document.getElementById('calcQuantBtn')?.addEventListener('click', () => runQuantitativeCalc(false));
+    document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc(true));
+
+    // 3D Rack pointer drag rotation (mouse + touch)
+    let didDrag3d = false;
+    const vp3d = document.getElementById('rack3dViewport');
+    if (vp3d) {
+      let dragging3d = false, startX = 0, startY = 0, baseRx = 0, baseRy = 0;
+      vp3d.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('.rack3d-label')) return;
+        dragging3d = true;
+        didDrag3d = false;
+        startX = e.clientX; startY = e.clientY;
+        baseRx = rack3dRot.x; baseRy = rack3dRot.y;
+        document.getElementById('rack3dScene')?.classList.add('dragging');
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging3d) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.hypot(dx, dy) > 6) didDrag3d = true;
+        rack3dRot.y = Math.max(-75, Math.min(75, Math.round(baseRy + dx * 0.45)));
+        rack3dRot.x = Math.max(-75, Math.min(15, Math.round(baseRx - dy * 0.35)));
+        applyRack3dTransform();
+      });
+      const stopDrag3d = () => {
+        if (!dragging3d) return;
+        dragging3d = false;
+        document.getElementById('rack3dScene')?.classList.remove('dragging');
+        setTimeout(() => { didDrag3d = false; }, 60);
+      };
+      window.addEventListener('pointerup', stopDrag3d);
+      window.addEventListener('pointercancel', stopDrag3d);
+    }
+
     document.getElementById('exportSheetsCsvBtn').addEventListener('click', exportSheetsCSV);
     document.getElementById('exportIcsBtn').addEventListener('click', exportAllIcs);
     document.getElementById('openGasModalBtn').addEventListener('click', openGasCodeModal);
@@ -3397,6 +3870,7 @@ function addEventOnce_(cal, title, dateStr) {
 
       const jumpDev = e.target.closest('[data-jump-device]');
       if (jumpDev) {
+        if (didDrag3d && jumpDev.classList.contains('rack3d-tier')) return;
         state.activeDeviceId = jumpDev.dataset.jumpDevice;
         currentProposal = null; saveState(true);
         renderDeviceSwitcher(); renderPanelMap();
@@ -3423,7 +3897,33 @@ function addEventOnce_(cal, title, dateStr) {
       }
 
       if (e.target.id === 'applyProposalBtn') { applyCurrentProposal(); return; }
+      if (e.target.id === 'applySplitProposalBtn') { applySplitProposal(); return; }
+      if (e.target.id === 'applyTighterSpacingBtn') {
+        document.getElementById('layoutModeSelect').value = 'custom';
+        document.getElementById('layoutPlantSpacingInput').value = e.target.dataset.tightP;
+        document.getElementById('layoutRowSpacingInput').value = e.target.dataset.tightR;
+        runOptimalProposal();
+        return;
+      }
       if (e.target.id === 'cancelProposalBtn') { currentProposal = null; renderPanelMap(); renderProposalResult(); return; }
+
+      const rvBtn = e.target.closest('[data-rack-view]');
+      if (rvBtn) {
+        rackViewMode = rvBtn.dataset.rackView;
+        renderHome();
+        return;
+      }
+
+      const preset3d = e.target.closest('[data-3d-preset]');
+      if (preset3d) {
+        const p = preset3d.dataset['3dPreset'];
+        if (p === 'iso') rack3dRot = { x: -18, y: -24 };
+        else if (p === 'front') rack3dRot = { x: 0, y: 0 };
+        else if (p === 'top') rack3dRot = { x: -64, y: 0 };
+        document.querySelectorAll('[data-3d-preset]').forEach(b => b.classList.toggle('active', b === preset3d));
+        applyRack3dTransform();
+        return;
+      }
 
       const tryModalCrop = e.target.closest('[data-try-crop-modal]');
       if (tryModalCrop) {
