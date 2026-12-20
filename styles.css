@@ -1915,3 +1915,34 @@ body.mobile-frame-mode .symptom-grid.visual-list {
   font-size: 11px;
   color: var(--ink-muted);
 }
+
+/* Sale Reverse & Year-Round Rotation Planner */
+.relay-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  margin-top: 8px;
+  background: var(--surface);
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-table th,
+.relay-table td {
+  padding: 6px 7px;
+  text-align: left;
+  border-bottom: 1px solid var(--bg-subtle);
+}
+
+.relay-table th {
+  background: var(--bg);
+  color: var(--ink-muted);
+  font-weight: 600;
+  font-size: 10.5px;
+}
+
+.relay-table tr:last-child td {
+  border-bottom: none;
+}

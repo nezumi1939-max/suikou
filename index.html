@@ -257,9 +257,58 @@
         <div class="section-head">
           <div>
             <div class="section-eyebrow">SCHEDULE &amp; HARVEST</div>
-            <h1 class="section-title">収穫予測・空き穴・Google連携</h1>
-            <p class="section-sub">播種・育苗・定植・収穫の日程管理と加工販売の出荷見通し</p>
+            <h1 class="section-title">生産計画・販売会逆算・出荷予測</h1>
+            <p class="section-sub">販売会からの逆算・周年ローテーション・4工程スケジュールとGoogle連携</p>
           </div>
+        </div>
+
+        <!-- Sale Event Reverse-Planner & Year-Round Rotation Planner -->
+        <div class="card">
+          <div class="card-title-row" style="flex-wrap:wrap;">
+            <h2 class="card-title">生産計画プランナー（逆算 ＆ 周年栽培）</h2>
+            <div class="view-toggle" id="plannerModeToggle">
+              <button type="button" class="view-toggle-btn active" data-planner-mode="sale">販売会から逆算</button>
+              <button type="button" class="view-toggle-btn" data-planner-mode="yearround">周年ローテーション</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field full">
+              <label for="planCropSelect">計画する作物（論文・積算温度データ連動）</label>
+              <select class="select" id="planCropSelect"></select>
+            </div>
+            <div class="field" id="planSaleDateField">
+              <label for="planSaleDateInput">販売会・出荷したい日（目標収穫日）</label>
+              <input class="input" id="planSaleDateInput" type="date">
+            </div>
+            <div class="field" id="planIntervalField" style="display:none;">
+              <label for="planIntervalSelect">周年出荷ペース（途切れず出荷）</label>
+              <select class="select" id="planIntervalSelect">
+                <option value="7">毎週出荷（7日おきに播種）</option>
+                <option value="14" selected>隔週出荷（14日おきに播種）</option>
+                <option value="21">3週間おき（21日おきに播種）</option>
+                <option value="30">月1回出荷（30日おきに播種）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="planQtyInput">1回の目標株数</label>
+              <input class="input" id="planQtyInput" type="number" min="1" max="200" value="20">
+            </div>
+            <div class="field">
+              <label for="planRoomTempInput">想定の室温 (℃)</label>
+              <input class="input" id="planRoomTempInput" type="number" step="0.5" min="10" max="32" value="20">
+            </div>
+            <div class="field">
+              <label for="planLightEnvSelect">光環境</label>
+              <select class="select" id="planLightEnvSelect">
+                <option value="led_std">LED標準（16h）</option>
+                <option value="led_high">強光LED（18h）</option>
+                <option value="weak">やや弱光・窓際</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="plannerOutput"></div>
         </div>
 
         <div class="card">

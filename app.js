@@ -890,6 +890,7 @@
   let highlightedBatchId = null;
   let rackViewMode = '3d';
   let rack3dRot = { x: -18, y: -24 };
+  let plannerMode = 'sale';
   let scheduleGrowerFilter = 'all';
 
   function getOccupiedHoleMap(deviceId) {
@@ -1746,6 +1747,223 @@
     if (n.lightEnv) document.getElementById('layoutLightEnvSelect').value = n.lightEnv;
     runOptimalProposal();
     showToast(`育苗箱の ${getCropById(n.cropId)?.name}（${n.qty}株）を定植プレビューしました！段を選んで登録してください`);
+  }
+
+  // ---------- Sale Event Reverse & Year-Round Rotation Planner ----------
+  function calculateFromHarvestDate(crop, targetHarvestDate, roomTempC = 20, lightEnv = 'led_std') {
+    const g = getCropEffectiveDailyGdd(crop, roomTempC, lightEnv);
+    const hasSeedling = (crop.days_seedling || 0) > 0;
+    let daysNursery = 0, daysSeedlingMin = 0, daysSeedlingMax = 0, daysSeedlingAvg = 0;
+    if (hasSeedling) {
+      daysNursery = getNurseryTransplantDays(crop, g.roomTempC, g.lightEnv);
+      if (crop.gdd_transplant_min > 0 && crop.gdd_transplant_max > 0) {
+        daysSeedlingMin = Math.max(daysNursery + 2, Math.round(crop.gdd_transplant_min / g.effDaily));
+        daysSeedlingMax = Math.max(daysSeedlingMin + 2, Math.round(crop.gdd_transplant_max / g.effDaily));
+        daysSeedlingAvg = Math.round((daysSeedlingMin + daysSeedlingMax) / 2);
+      } else {
+        daysSeedlingAvg = crop.days_seedling;
+        daysSeedlingMin = Math.max(daysNursery + 2, daysSeedlingAvg - 2);
+        daysSeedlingMax = daysSeedlingAvg + 2;
+      }
+    }
+    let daysGrowMin = crop.days_transplant_to_harvest_min || 20;
+    let daysGrowMax = crop.days_transplant_to_harvest_max || 30;
+    if (crop.gdd_harvest_min > 0 && crop.gdd_harvest_max > 0) {
+      daysGrowMin = Math.max(5, Math.round(crop.gdd_harvest_min / g.effDaily));
+      daysGrowMax = Math.max(daysGrowMin + 2, Math.round(crop.gdd_harvest_max / g.effDaily));
+    }
+    const daysGrowAvg = Math.round((daysGrowMin + daysGrowMax) / 2);
+    const transplantDate = addDays(targetHarvestDate, -daysGrowAvg);
+    const sowDate = addDays(transplantDate, -daysSeedlingAvg);
+    const seedlingStart = daysNursery > 0 ? addDays(sowDate, daysNursery) : sowDate;
+    return {
+      sowDate,
+      seedlingStart,
+      transplantDate,
+      transplantDateMin: hasSeedling ? addDays(sowDate, daysSeedlingMin) : sowDate,
+      transplantDateMax: hasSeedling ? addDays(sowDate, daysSeedlingMax) : sowDate,
+      harvestDate: targetHarvestDate,
+      harvestDateMin: addDays(transplantDate, daysGrowMin),
+      harvestDateMax: addDays(transplantDate, daysGrowMax),
+      roomTempC: g.roomTempC,
+      lightEnv: g.lightEnv,
+      nurseryDays: daysNursery,
+      seedlingDaysAvg: daysSeedlingAvg,
+      growDaysAvg: daysGrowAvg
+    };
+  }
+
+  function evaluateRackFreeByDate(targetDate, crop) {
+    return getDevices().map(d => {
+      const ev = evaluateDeviceCompatibility(d, crop);
+      const devBatches = state.batches.filter(b => b.deviceId === d.id);
+      const occNow = devBatches.reduce((s, b) => s + b.holes.length, 0);
+      const freeNow = Math.max(0, d.total_holes - occNow);
+      const freeingBatches = devBatches.filter(b => b.harvestDate <= targetDate);
+      const freeingHoles = freeingBatches.reduce((s, b) => s + b.holes.length, 0);
+      return {
+        dev: d,
+        suit: ev.suit,
+        suitStatus: ev.suitStatus,
+        freeNow,
+        freeingHoles,
+        totalFreeByDate: freeNow + freeingHoles,
+        nextFreeDate: freeingBatches.length ? freeingBatches.sort((a, b) => a.harvestDate.localeCompare(b.harvestDate))[0].harvestDate : null
+      };
+    });
+  }
+
+  function populatePlannerSelectors() {
+    const sel = document.getElementById('planCropSelect');
+    if (!sel) return;
+    const prev = sel.value;
+    const all = getAllCrops();
+    sel.innerHTML = all.map(c => `<option value="${c.id}">${c.name}（定植目安：${c.transplant_leaves || '本葉2〜3枚'}）</option>`).join('');
+    if (prev && all.some(c => c.id === prev)) sel.value = prev;
+
+    const dateIn = document.getElementById('planSaleDateInput');
+    if (dateIn && !dateIn.value) {
+      dateIn.value = addDays(todayISO(), 40);
+    }
+  }
+
+  function renderPlannerOutput() {
+    const outEl = document.getElementById('plannerOutput');
+    if (!outEl) return;
+    const crop = getCropById(document.getElementById('planCropSelect')?.value || BASE_CROPS[0].id);
+    if (!crop) return;
+
+    const qty = Math.max(1, parseInt(document.getElementById('planQtyInput')?.value, 10) || 20);
+    const roomTempC = parseFloat(document.getElementById('planRoomTempInput')?.value) || 20;
+    const lightEnv = document.getElementById('planLightEnvSelect')?.value || 'led_std';
+    const today = todayISO();
+
+    document.getElementById('planSaleDateField').style.display = plannerMode === 'sale' ? 'flex' : 'none';
+    document.getElementById('planIntervalField').style.display = plannerMode === 'yearround' ? 'flex' : 'none';
+    document.querySelectorAll('[data-planner-mode]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.plannerMode === plannerMode);
+    });
+
+    if (plannerMode === 'sale') {
+      const targetSaleDate = document.getElementById('planSaleDateInput')?.value || addDays(today, 40);
+      const sc = calculateFromHarvestDate(crop, targetSaleDate, roomTempC, lightEnv);
+      const daysUntilSow = diffDays(today, sc.sowDate);
+      const daysUntilTrans = diffDays(today, sc.transplantDate);
+      const estG = qty * avgWeightG(crop);
+
+      const rackChecks = evaluateRackFreeByDate(sc.transplantDate, crop);
+      const bestTiers = rackChecks.filter(r => r.suitStatus === 'ok' && r.totalFreeByDate >= qty);
+      const totalRackFreeByDate = rackChecks.filter(r => r.suitStatus === 'ok').reduce((s, r) => s + r.totalFreeByDate, 0);
+
+      let sowAlertHtml = '';
+      if (daysUntilSow < 0) {
+        const earliest = calculateSchedule(crop, today, 'sow', roomTempC, lightEnv);
+        sowAlertHtml = `<div class="shortage-box" style="margin:0 0 10px;"><strong>⚠️ 播種期限を ${Math.abs(daysUntilSow)}日 過ぎています！</strong><br>今日（${formatJP(today)}）種をまくと、収穫見込は <strong>${formatJP(earliest.harvestDate)}頃</strong>（幅 ${formatJP(earliest.harvestDateMin)}〜${formatJP(earliest.harvestDateMax)}）になります。すでに育苗中の苗があれば <strong>${formatJP(sc.transplantDate)}頃</strong> までに定植すれば間に合います。</div>`;
+      } else if (daysUntilSow <= 5) {
+        sowAlertHtml = `<div class="shortage-box" style="margin:0 0 10px;"><strong>🔔 まもなく種まき時期です！</strong> ${daysUntilSow === 0 ? '今日' : `あと${daysUntilSow}日後`}（<strong>${formatJP(sc.sowDate)}</strong>）に播種箱へ種まきすると販売会にピッタリ合います。</div>`;
+      }
+
+      const calSowUrl = buildGoogleCalendarUrl(`【販売会向け播種】${crop.name}（${qty}株）`, sc.sowDate, `販売会目標：${targetSaleDate}\n育苗移植予定：${sc.seedlingStart}\n定植予定：${sc.transplantDate}`);
+      const calTrUrl = buildGoogleCalendarUrl(`【販売会向け定植】${crop.name}（${qty}株）`, sc.transplantDate, `販売会目標：${targetSaleDate}\n目安：${crop.transplant_leaves || crop.transplant_timing}`);
+
+      outEl.innerHTML = `
+        <div class="proposal-box ${daysUntilSow < 0 ? 'warn' : ''}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+            <strong style="font-size:14px;">${formatJP(targetSaleDate)} の販売会向け逆算（${crop.name}・${qty}株／約${(estG / 1000).toFixed(1)}kg）</strong>
+            <span class="badge ${daysUntilSow < 0 ? 'badge-warn' : 'badge-ok'}">${daysUntilSow < 0 ? '急ぎ・要調整' : daysUntilSow === 0 ? '今日が播種日！' : `播種まであと${daysUntilSow}日`}</span>
+          </div>
+          ${sowAlertHtml}
+          <div class="detail-grid" style="grid-template-columns:repeat(4,1fr); margin:6px 0 10px;">
+            <div class="detail-cell"><span>①播種日</span><strong style="color:${daysUntilSow <= 5 ? 'var(--accent-warn)' : 'var(--ink)'};">${formatJP(sc.sowDate)}</strong></div>
+            <div class="detail-cell"><span>②育苗移植</span><strong style="color:#2B6380;">${sc.nurseryDays > 0 ? formatJP(sc.seedlingStart) : '直まき'}</strong></div>
+            <div class="detail-cell"><span>③パネル定植</span><strong style="color:var(--brand);">${formatJP(sc.transplantDate)}</strong></div>
+            <div class="detail-cell"><span>④販売会収穫</span><strong>${formatJP(sc.harvestDate)}</strong></div>
+          </div>
+
+          <div class="advice-section-box" style="margin-top:0; margin-bottom:10px;">
+            <div class="advice-section-title">今植えているパネルが定植日（${formatJP(sc.transplantDate)}・${daysUntilTrans >= 0 ? `あと${daysUntilTrans}日` : `${Math.abs(daysUntilTrans)}日前`}）までに空くかチェック</div>
+            <div style="display:flex; flex-direction:column; gap:4px; font-size:12px;">
+              ${rackChecks.map(r => {
+                const ok = r.suitStatus === 'ok' && r.totalFreeByDate >= qty;
+                return `<div>${ok ? '✅' : r.suitStatus === 'ok' ? '⚠️' : '—'} <strong>${r.dev.short_name}</strong>：現在空き ${r.freeNow}穴${r.freeingHoles > 0 ? ` ＋ 定植日までに収穫で +${r.freeingHoles}穴空き` : ''} ＝ <strong>計 ${r.totalFreeByDate}穴空き見込</strong>${ok ? `（${qty}株定植OK）` : ''}</div>`;
+              }).join('')}
+              ${bestTiers.length === 0 && totalRackFreeByDate >= qty ? `<div style="color:var(--brand); font-weight:600; margin-top:2px;">💡 1段だけでは不足しますが、複数段合計で ${totalRackFreeByDate}穴空くため分散定植なら ${qty}株 間に合います！</div>` : ''}
+            </div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="reserveSaleToNurseryBtn">この逆算計画を「播種箱・育苗箱」へ登録</button>
+            <a class="btn btn-secondary btn-sm" href="${calSowUrl}" target="_blank" rel="noopener">播種日をカレンダー登録</a>
+            <a class="btn btn-soft btn-sm" href="${calTrUrl}" target="_blank" rel="noopener">定植日をカレンダー登録</a>
+          </div>
+        </div>
+      `;
+    } else {
+      // Year-round continuous rotation mode
+      const interval = Math.max(7, parseInt(document.getElementById('planIntervalSelect')?.value, 10) || 14);
+      const baseSched = calculateSchedule(crop, today, 'sow', roomTempC, lightEnv);
+      const seedDays = Math.max(0, diffDays(baseSched.sowDate, baseSched.transplantDate));
+      const growDays = Math.max(5, diffDays(baseSched.transplantDate, baseSched.harvestDate));
+      const panelBatchesConcurrent = Math.max(1, Math.ceil(growDays / interval));
+      const nurseryBatchesConcurrent = seedDays > 0 ? Math.max(1, Math.ceil(seedDays / interval)) : 0;
+      const neededPanelHoles = panelBatchesConcurrent * qty;
+      const neededNurserySlots = nurseryBatchesConcurrent * qty;
+
+      const compatibleTotalHoles = getDevices()
+        .filter(d => evaluateDeviceCompatibility(d, crop).suitStatus === 'ok')
+        .reduce((s, d) => s + d.total_holes, 0);
+      const canRunOnRack = compatibleTotalHoles >= neededPanelHoles;
+      const monthlyKg = ((qty * avgWeightG(crop) * (30 / interval)) / 1000).toFixed(1);
+
+      const cycles = [0, 1, 2, 3].map(i => {
+        const sDate = addDays(today, i * interval);
+        const sc = calculateSchedule(crop, sDate, 'sow', roomTempC, lightEnv);
+        return { num: i + 1, ...sc };
+      });
+
+      outEl.innerHTML = `
+        <div class="proposal-box ${canRunOnRack ? '' : 'warn'}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+            <strong style="font-size:14px;">${crop.name} の周年ローテーション設計（${interval}日おきに ${qty}株 出荷）</strong>
+            <span class="badge ${canRunOnRack ? 'badge-ok' : 'badge-warn'}">${canRunOnRack ? '学校の3段ラックで周年OK' : '株数やや過多・調整推奨'}</span>
+          </div>
+          <div class="quant-grid" style="margin:8px 0;">
+            <div class="quant-kpi">
+              <span>パネル上に同時必要な穴数</span>
+              <strong>${neededPanelHoles}穴（${panelBatchesConcurrent}回転分）</strong>
+              <small>適合ラック合計 ${compatibleTotalHoles}穴（月産目安 約${monthlyKg}kg）</small>
+            </div>
+            <div class="quant-kpi">
+              <span>育苗箱で常に育てる株数</span>
+              <strong style="color:#2B6380;">${neededNurserySlots}株（${nurseryBatchesConcurrent}回分）</strong>
+              <small>${interval}日ごとに「播種箱」へ種まきを継続</small>
+            </div>
+          </div>
+
+          <div style="font-size:12px; font-weight:700; margin-top:6px;">向こう4回分のリレー栽培カレンダー（今日スタートの場合）</div>
+          <table class="relay-table">
+            <thead>
+              <tr><th>回</th><th>①播種</th><th>②育苗移植</th><th>③定植予測</th><th>④収穫・出荷</th></tr>
+            </thead>
+            <tbody>
+              ${cycles.map(cy => `
+                <tr>
+                  <td><strong>第${cy.num}回</strong></td>
+                  <td>${formatJP(cy.sowDate)}</td>
+                  <td style="color:#2B6380;">${cy.nurseryDays > 0 ? formatJP(cy.seedlingStart) : '直まき'}</td>
+                  <td><strong>${formatJP(cy.transplantDate)}</strong></td>
+                  <td style="color:var(--brand); font-weight:700;">${formatJP(cy.harvestDate)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+            <button type="button" class="btn btn-primary btn-sm" id="startYearRoundCycle1Btn">第1回目（今日播種・${qty}株）を育苗箱へ登録</button>
+          </div>
+        </div>
+      `;
+    }
   }
 
   // ---------- Render: SCHEDULE & FORECAST ----------
@@ -2912,6 +3130,8 @@ function addEventOnce_(cal, title, dateStr) {
     renderPanelMap();
     populateLayoutCropSelect(document.getElementById('cropSearchInput').value);
     renderProposalResult();
+    populatePlannerSelectors();
+    renderPlannerOutput();
     renderSchedule();
     populateNutrientSelectors();
     renderNutrientLogs();
@@ -3053,6 +3273,12 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('exportIcsBtn').addEventListener('click', exportAllIcs);
     document.getElementById('openGasModalBtn').addEventListener('click', openGasCodeModal);
     document.getElementById('syncGasNowBtn').addEventListener('click', syncToGasNow);
+
+    // Sale reverse & Year-round planner listeners
+    ['planCropSelect', 'planSaleDateInput', 'planIntervalSelect', 'planQtyInput', 'planRoomTempInput', 'planLightEnvSelect'].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', renderPlannerOutput);
+      document.getElementById(id)?.addEventListener('input', renderPlannerOutput);
+    });
 
     document.addEventListener('click', (e) => {
       const gotoBtn = e.target.closest('[data-goto]');
@@ -3200,6 +3426,37 @@ function addEventOnce_(cal, title, dateStr) {
 
       const growerChip = e.target.closest('[data-schedule-grower]');
       if (growerChip) { scheduleGrowerFilter = growerChip.dataset.scheduleGrower; renderSchedule(); return; }
+
+      const pModeBtn = e.target.closest('[data-planner-mode]');
+      if (pModeBtn) {
+        plannerMode = pModeBtn.dataset.plannerMode;
+        renderPlannerOutput();
+        return;
+      }
+
+      if (e.target.id === 'reserveSaleToNurseryBtn' || e.target.id === 'startYearRoundCycle1Btn') {
+        const crop = getCropById(document.getElementById('planCropSelect')?.value);
+        if (!crop) return;
+        const qty = Math.max(1, parseInt(document.getElementById('planQtyInput')?.value, 10) || 20);
+        const rt = parseFloat(document.getElementById('planRoomTempInput')?.value) || 20;
+        const le = document.getElementById('planLightEnvSelect')?.value || 'led_std';
+        const sched = e.target.id === 'reserveSaleToNurseryBtn'
+          ? calculateFromHarvestDate(crop, document.getElementById('planSaleDateInput')?.value || addDays(todayISO(), 40), rt, le)
+          : calculateSchedule(crop, todayISO(), 'sow', rt, le);
+        state.nurseryBatches = state.nurseryBatches || [];
+        state.nurseryBatches.unshift({
+          id: 'nur_' + Date.now(),
+          cropId: crop.id,
+          qty,
+          grower: profile.name || '担当者',
+          ...sched
+        });
+        saveState();
+        renderAll();
+        switchTab('home');
+        showToast(`${crop.name}（${qty}株・播種 ${formatJP(sched.sowDate)} → 定植 ${formatJP(sched.transplantDate)}）を育苗箱へ登録しました！`);
+        return;
+      }
     });
   }
 
