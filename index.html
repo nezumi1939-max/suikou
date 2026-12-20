@@ -120,7 +120,16 @@
 
         <div class="card">
           <div class="card-title-row">
-            <h2 class="card-title">誰が・何を育てているか</h2>
+            <h2 class="card-title">播種箱・育苗箱（定植待ちの苗）</h2>
+            <button class="btn btn-primary btn-sm" id="addNurseryBtn">＋ 播種を登録</button>
+          </div>
+          <p class="muted-text" style="margin:0 0 8px; font-size:11.5px;">パネルの穴を使わずに種まき・育苗を記録。定植日が来たら1タップで最適配置へ移せます。</p>
+          <div class="list-stack" id="homeNurseryList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">誰が・何を育てているか（パネル栽培中）</h2>
             <button class="btn btn-soft btn-sm" data-goto="schedule">出荷予測</button>
           </div>
           <div class="list-stack" id="homeGrowersList"></div>
@@ -300,59 +309,14 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 4: ADVICE & NUTRIENT CHECK ==================== -->
+      <!-- ==================== TAB 4: NUTRIENT & QUANTITATIVE FERTILIZATION ==================== -->
       <section class="tab-panel" id="tab-advice">
         <div class="section-head">
           <div>
-            <div class="section-eyebrow">CULTIVATION ADVISOR</div>
-            <h1 class="section-title">かんたん栽培相談 ＆ 養液点検</h1>
-            <p class="section-sub">欠乏症・過剰施肥・病害・害虫・環境トラブルを公的指針（農水省・病害虫防除所・農業試験場）に基づき確実に診断</p>
+            <div class="section-eyebrow">NUTRIENT &amp; FERTILIZATION</div>
+            <h1 class="section-title">養液管理 ＆ 簡易・量的施肥予測</h1>
+            <p class="section-sub">3タンク別（噴霧・NFT A/B）の量的施肥予測と日々のEC・pH・水温記録</p>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title-row">
-            <h2 class="card-title">ステップ1：相談したい野菜を選ぶ</h2>
-            <span class="badge badge-ok" id="adviceCountBadge">実用101品目対応</span>
-          </div>
-
-          <div id="adviceActiveCropsRow" class="advice-active-row"></div>
-
-          <div class="field" style="margin-bottom:8px;">
-            <label for="adviceCropSearchInput">野菜を名前で絞り込む（ひらがな・カタカナ・漢字OK）</label>
-            <div class="search-wrap">
-              <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-              <input class="input" id="adviceCropSearchInput" type="text" placeholder="例：こまつな、レタス、いちご、バジル、ほうれん草…">
-              <button type="button" class="search-clear-btn" id="adviceSearchClearBtn" aria-label="検索をクリア">×</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label for="adviceCropSelect">選択中の野菜（栽培中・全登録品目）</label>
-            <select class="select" id="adviceCropSelect"></select>
-          </div>
-
-          <div id="adviceCropSummaryBar" class="advice-summary-strip"></div>
-
-          <div class="divider"></div>
-
-          <div class="card-title-row" style="margin-bottom:8px;">
-            <h2 class="card-title">ステップ2：どこがおかしい？（パッと見で選ぶ）</h2>
-            <span class="badge badge-neutral" id="adviceSymptomCountBadge">32項目</span>
-          </div>
-
-          <div class="advice-zone-grid" id="adviceZoneGrid"></div>
-
-          <div class="search-wrap" style="margin-top:10px; margin-bottom:10px;">
-            <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-            <input class="input" id="adviceSymptomSearchInput" type="text" placeholder="見た目で直接さがす（例：白い粉、黄色、枯れ、虫、臭い、根、糸、穴…）">
-            <button type="button" class="search-clear-btn" id="adviceSymptomClearBtn" aria-label="症状検索をクリア">×</button>
-          </div>
-
-          <div class="chip-scroll" id="adviceCategoryChips" style="margin-bottom:8px;"></div>
-          <div class="symptom-grid visual-list" id="symptomGrid"></div>
-
-          <div id="adviceOutput"></div>
         </div>
 
         <div class="card">
@@ -472,8 +436,8 @@
         <span>予定・出荷</span>
       </button>
       <button class="nav-btn" data-tab="advice">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2a7 7 0 0 1 5 11.9V17H7v-3.1A7 7 0 0 1 12 2z"/><path d="M9 21h6"/></svg>
-        <span>アドバイス</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+        <span>養液・施肥</span>
       </button>
     </nav>
   </div>

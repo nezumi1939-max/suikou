@@ -663,6 +663,7 @@
       devices: JSON.parse(JSON.stringify(DEFAULT_DEVICES)),
       customCrops: [],
       batches: [],
+      nurseryBatches: [],
       harvestHistory: [],
       nutrientLogs: [],
       quantLogs: []
@@ -735,6 +736,15 @@
         }
       ],
       harvestHistory: [],
+      nurseryBatches: [
+        {
+          id: 'nur_sample_1',
+          cropId: (BASE_CROPS.find(c => c.id === 'lettuce_starfighter') || BASE_CROPS[0]).id,
+          qty: 20,
+          grower: '佐藤さん',
+          ...calculateSchedule(BASE_CROPS.find(c => c.id === 'lettuce_starfighter') || BASE_CROPS[0], addDays(today, -10), 'sow', 20, 'led_std')
+        }
+      ],
       nutrientLogs: [
         {
           id: 'nl_sample_1',
@@ -758,11 +768,13 @@
     if (!Array.isArray(parsed.devices) || parsed.devices.length === 0) parsed.devices = JSON.parse(JSON.stringify(DEFAULT_DEVICES));
     if (!Array.isArray(parsed.customCrops)) parsed.customCrops = [];
     if (!Array.isArray(parsed.batches)) parsed.batches = [];
+    if (!Array.isArray(parsed.nurseryBatches)) parsed.nurseryBatches = [];
     if (!Array.isArray(parsed.harvestHistory)) parsed.harvestHistory = [];
     if (!Array.isArray(parsed.nutrientLogs)) parsed.nutrientLogs = [];
     if (!Array.isArray(parsed.quantLogs)) parsed.quantLogs = [];
     const validIds = new Set([...parsed.customCrops.map(c => c.id), ...BASE_CROPS.map(c => c.id)]);
     parsed.batches = parsed.batches.filter(b => validIds.has(b.cropId));
+    parsed.nurseryBatches = parsed.nurseryBatches.filter(n => validIds.has(n.cropId));
     return parsed;
   }
 
@@ -782,6 +794,7 @@
       devices: state.devices,
       customCrops: state.customCrops,
       batches: state.batches,
+      nurseryBatches: state.nurseryBatches || [],
       harvestHistory: state.harvestHistory,
       nutrientLogs: state.nutrientLogs,
       quantLogs: state.quantLogs || []
@@ -861,6 +874,7 @@
           devices: state.devices,
           customCrops: state.customCrops,
           batches: state.batches,
+          nurseryBatches: state.nurseryBatches || [],
           harvestHistory: state.harvestHistory,
           nutrientLogs: state.nutrientLogs,
           quantLogs: state.quantLogs || []
@@ -872,13 +886,11 @@
 
   let state = loadState();
   let currentProposal = null;
+  let pendingNurseryId = null;
   let highlightedBatchId = null;
   let rackViewMode = '3d';
   let rack3dRot = { x: -18, y: -24 };
-  let dbFilter = 'all';
   let scheduleGrowerFilter = 'all';
-  let adviceCategory = 'zone_new_leaf';
-  let selectedSymptom = 'def_ca';
 
   function getOccupiedHoleMap(deviceId) {
     const map = {};
@@ -1083,11 +1095,38 @@
         });
       }
     }
+    // Tasks from panel-free nursery boxes (播種箱・育苗箱)
+    for (const n of (state.nurseryBatches || [])) {
+      const crop = getCropById(n.cropId);
+      if (!crop) continue;
+      const dNur = n.seedlingStart && n.seedlingStart !== n.sowDate ? diffDays(today, n.seedlingStart) : null;
+      const dTr = diffDays(today, n.transplantDate);
+      if (dNur !== null && dNur >= -1 && dNur <= 5) {
+        tasks.push({
+          priority: dNur <= 0 ? 1 : 2,
+          badge: dNur <= 0 ? '育苗移植の時期' : `移植あと${dNur}日`,
+          badgeClass: 'badge-info',
+          title: `【育苗移植】${crop.name}（${n.qty}株）を播種箱→育苗箱へ`,
+          sub: `${n.grower} ・ 播種 ${formatJP(n.sowDate)} → 育苗移植 ${formatJP(n.seedlingStart)}（ウレタン底から主根/側根＆本葉出始め）`,
+          nurseryId: n.id
+        });
+      }
+      if (dTr <= 5) {
+        tasks.push({
+          priority: dTr <= 0 ? 1 : 2,
+          badge: dTr <= 0 ? 'パネル定植適期！' : `定植あと${dTr}日`,
+          badgeClass: dTr <= 0 ? 'badge-warn' : 'badge-info',
+          title: `【パネルへ定植】育苗箱の${crop.name}（${n.qty}株）`,
+          sub: `${n.grower} ・ 定植予測 ${formatJP(n.transplantDate)}（${crop.transplant_leaves || crop.transplant_timing}）— タップで配置へ`,
+          nurseryId: n.id
+        });
+      }
+    }
     tasks.sort((a, b) => a.priority - b.priority);
     document.getElementById('todayTaskCount').textContent = `${tasks.length}件`;
     document.getElementById('todayTasksList').innerHTML = tasks.length
       ? tasks.map(t => `
-          <div class="row-card clickable" data-open-batch="${t.batchId}">
+          <div class="row-card clickable" ${t.nurseryId ? `data-plant-nursery="${t.nurseryId}"` : `data-open-batch="${t.batchId}"`}>
             <div>
               <div style="font-weight:700; font-size:13.5px;">${t.title}</div>
               <div class="muted-text" style="font-size:12px;">${t.sub}</div>
@@ -1096,6 +1135,45 @@
           </div>
         `).join('')
       : `<div class="empty-state">直近の急ぎタスクはありません。養液点検や次の作付け計画にご活用ください。</div>`;
+
+    // Nursery Boxes List (播種箱・育苗箱：定植待ち)
+    const nurListEl = document.getElementById('homeNurseryList');
+    if (nurListEl) {
+      const nurItems = state.nurseryBatches || [];
+      nurListEl.innerHTML = nurItems.length
+        ? nurItems.map(n => {
+            const crop = getCropById(n.cropId);
+            if (!crop) return '';
+            const st = getBatchStage(n);
+            const dTr = diffDays(today, n.transplantDate);
+            const readyBadge = dTr <= 0 ? '<span class="badge badge-warn">定植適期！</span>' : `<span class="badge ${st.badgeClass}">${st.label}</span>`;
+            const transRange = (n.transplantDateMin && n.transplantDateMax) ? `（幅 ${formatJP(n.transplantDateMin)}〜${formatJP(n.transplantDateMax)}）` : '';
+            const canDel = isAdminUser() || ((profile.name || '').trim() && (profile.name || '').trim() === (n.grower || '').trim());
+            return `
+              <div class="row-card" style="display:block;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                  <div>
+                    <div style="font-weight:700; font-size:13.5px;">
+                      ${crop.name}（<strong>${n.qty}株</strong>）<span class="muted-text" style="font-weight:500;">・${n.grower}</span>
+                    </div>
+                    <div class="muted-text" style="font-size:11.5px; margin-top:2px;">
+                      ①播種 ${formatJP(n.sowDate)} → ②育苗移植 <strong>${formatJP(n.seedlingStart)}</strong> → ③定植予測 <strong style="color:var(--brand);">${formatJP(n.transplantDate)}</strong>${transRange}
+                    </div>
+                    <div class="muted-text" style="font-size:11px; margin-top:2px;">
+                      定植サイン：${crop.transplant_leaves || crop.transplant_timing}（室温${n.roomTempC || 20}℃換算）
+                    </div>
+                  </div>
+                  ${readyBadge}
+                </div>
+                <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" data-plant-nursery="${n.id}">パネルへ定植する（${n.qty}株）</button>
+                  ${canDel ? `<button type="button" class="btn btn-secondary btn-sm" data-delete-nursery="${n.id}">削除</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="empty-state" style="padding:14px;">現在、育苗箱で定植待ちの苗はありません。「＋ 播種を登録」から次の作付けを先に準備できます。</div>`;
+    }
 
     document.getElementById('homeGrowersList').innerHTML = state.batches.length
       ? state.batches.map(b => {
@@ -1548,6 +1626,10 @@
       });
       totalAdded += al.holes.length;
     });
+    if (pendingNurseryId) {
+      state.nurseryBatches = (state.nurseryBatches || []).filter(n => n.id !== pendingNurseryId);
+      pendingNurseryId = null;
+    }
     saveState();
     const cropName = getCropById(cropId)?.name || '作物';
     currentProposal = null;
@@ -1567,11 +1649,103 @@
       holes: currentProposal.placement.holes
     };
     state.batches.push(newBatch);
+    if (pendingNurseryId) {
+      state.nurseryBatches = (state.nurseryBatches || []).filter(n => n.id !== pendingNurseryId);
+      pendingNurseryId = null;
+    }
     saveState();
     const cropName = getCropById(newBatch.cropId)?.name || '作物';
     currentProposal = null;
     renderAll();
-    showToast(`${cropName}（${newBatch.holes.length}株）を登録しました`);
+    showToast(`${cropName}（${newBatch.holes.length}株）を装置へ定植登録しました`);
+  }
+
+  function openAddNurseryModal() {
+    const all = getAllCrops();
+    openModal('NURSERY BOX', '播種箱・育苗箱へ種まきを登録', `
+      <p class="muted-text" style="margin-top:0; font-size:12px;">パネルの穴を使わずに種まき・育苗を記録します。定植日が来たら1タップで希望株数どおりパネルへ配置できます。</p>
+      <div class="form-grid">
+        <div class="field full">
+          <label>作物を検索（ひらがな・カタカナ・漢字OK）</label>
+          <input class="input" id="nurSearchInput" type="text" placeholder="例：こまつな、青梗菜、スターファイター、フリル、水菜…">
+        </div>
+        <div class="field full">
+          <label>作物</label>
+          <select class="select" id="nurCropSelect">${all.map(c => `<option value="${c.id}">${c.name}（定植サイン：${c.transplant_leaves || '本葉2〜3枚'}）</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>播種する株数</label><input class="input" id="nurQtyInput" type="number" min="1" max="200" value="20"></div>
+        <div class="field"><label>担当者</label><input class="input" id="nurGrowerInput" value="${profile.name || '佐藤さん'}"></div>
+        <div class="field"><label>播種日</label><input class="input" id="nurSowDateInput" type="date" value="${todayISO()}"></div>
+        <div class="field"><label>育苗室の平均室温 (℃)</label><input class="input" id="nurRoomTempInput" type="number" step="0.5" min="10" max="32" value="${document.getElementById('layoutRoomTempInput')?.value || 20}"></div>
+      </div>
+      <div id="nurPreviewBox" class="proposal-box" style="margin-top:10px; font-size:12px;"></div>
+      <button class="btn btn-primary btn-block" style="margin-top:12px;" id="confirmNurseryBtn">育苗箱へ登録する</button>
+    `);
+
+    const updatePreview = () => {
+      const c = getCropById(document.getElementById('nurCropSelect')?.value);
+      const sd = document.getElementById('nurSowDateInput')?.value || todayISO();
+      const rt = parseFloat(document.getElementById('nurRoomTempInput')?.value) || 20;
+      const le = document.getElementById('layoutLightEnvSelect')?.value || 'led_std';
+      if (!c) return;
+      const sc = calculateSchedule(c, sd, 'sow', rt, le);
+      document.getElementById('nurPreviewBox').innerHTML = `
+        <strong>予測スケジュール（室温${rt}℃・基準温度${c.base_temp_c ?? 4}℃）：</strong><br>
+        ①播種 <strong>${formatJP(sc.sowDate)}</strong> → ②育苗移植 <strong style="color:#2B6380;">${formatJP(sc.seedlingStart)}</strong>（約${sc.nurseryDays}日後）<br>
+        → ③定植予測 <strong style="color:var(--brand);">${formatJP(sc.transplantDate)}</strong>（幅 ${formatJP(sc.transplantDateMin)}〜${formatJP(sc.transplantDateMax)}・${c.transplant_leaves || c.transplant_timing}）
+      `;
+    };
+    document.getElementById('nurSearchInput')?.addEventListener('input', (e) => {
+      const hits = all.filter(c => matchesCropSearch(c, e.target.value));
+      const sel = document.getElementById('nurCropSelect');
+      sel.innerHTML = hits.length
+        ? hits.map(c => `<option value="${c.id}">${c.name}（${c.transplant_leaves || '本葉2〜3枚'}）</option>`).join('')
+        : `<option value="">該当なし</option>`;
+      updatePreview();
+    });
+    ['nurCropSelect', 'nurSowDateInput', 'nurRoomTempInput'].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', updatePreview);
+      document.getElementById(id)?.addEventListener('input', updatePreview);
+    });
+    updatePreview();
+
+    document.getElementById('confirmNurseryBtn').addEventListener('click', () => {
+      const c = getCropById(document.getElementById('nurCropSelect').value);
+      if (!c) return;
+      const qty = Math.max(1, parseInt(document.getElementById('nurQtyInput').value, 10) || 20);
+      const grower = (document.getElementById('nurGrowerInput').value || profile.name || '担当者').trim();
+      const sd = document.getElementById('nurSowDateInput').value || todayISO();
+      const rt = parseFloat(document.getElementById('nurRoomTempInput').value) || 20;
+      const le = document.getElementById('layoutLightEnvSelect')?.value || 'led_std';
+      const sched = calculateSchedule(c, sd, 'sow', rt, le);
+      state.nurseryBatches = state.nurseryBatches || [];
+      state.nurseryBatches.unshift({
+        id: 'nur_' + Date.now(),
+        cropId: c.id,
+        qty,
+        grower,
+        ...sched
+      });
+      saveState(); closeModal(); renderAll();
+      showToast(`${c.name}（${qty}株）を播種箱・育苗箱に登録しました`);
+    });
+  }
+
+  function startTransplantFromNursery(nurseryId) {
+    const n = (state.nurseryBatches || []).find(x => x.id === nurseryId);
+    if (!n) return;
+    pendingNurseryId = n.id;
+    switchTab('layout');
+    document.getElementById('cropSearchInput').value = '';
+    populateLayoutCropSelect('', n.cropId);
+    document.getElementById('layoutQtyInput').value = n.qty;
+    document.getElementById('layoutGrowerInput').value = n.grower;
+    document.getElementById('layoutDateType').value = 'transplant';
+    document.getElementById('layoutBaseDate').value = todayISO();
+    if (n.roomTempC) document.getElementById('layoutRoomTempInput').value = n.roomTempC;
+    if (n.lightEnv) document.getElementById('layoutLightEnvSelect').value = n.lightEnv;
+    runOptimalProposal();
+    showToast(`育苗箱の ${getCropById(n.cropId)?.name}（${n.qty}株）を定植プレビューしました！段を選んで登録してください`);
   }
 
   // ---------- Render: SCHEDULE & FORECAST ----------
@@ -1707,770 +1881,20 @@
       : `<div class="empty-state">収穫完了を押すと、ここに販売・収量実績が自動記録されます。</div>`;
   }
 
-  // ---------- Render: ADVICE & NUTRIENT CHECK + LOGS ----------
-  const ADVICE_CATEGORIES = [
-    { id: 'all', label: 'すべて' },
-    { id: 'priority', label: 'この野菜で要注意' },
-    { id: 'deficiency', label: '欠乏症' },
-    { id: 'excess', label: '過剰・EC/pH' },
-    { id: 'disease', label: '病害・藻' },
-    { id: 'pest', label: '害虫' },
-    { id: 'env', label: '環境・装置' }
-  ];
-
-  const CAT_LABELS = {
-    deficiency: '欠乏症',
-    excess: '過剰・養液',
-    disease: '病害・藻',
-    pest: '害虫',
-    env: '環境・装置'
-  };
-
-  const HYDROPONIC_PESTICIDE_NOTE = '【農薬・防除に関する確実な注意】水耕栽培（養液栽培）で使用できる農薬は、土耕栽培と登録適用条件が異なります。基本は「物理防除（防虫ネット・粘着トラップ）・環境改善・発病株の早期隔離処分」を優先し、薬剤を使用する場合は必ず農薬ラベルで『養液栽培・水耕』の適用可否と最新基準（農林水産省・都道府県病害虫防除所）を確認してください。';
-
-  // All 32 diagnostic entries strictly verified against MAFF, prefectural pest control offices, agricultural experiment stations, JGHA, and JPPA.
-  const DIAGNOSIS_CASES = [
-    // ===== 1. 欠乏症 (7種：元素の移動性で「新葉」と「下葉」を明確区別) =====
-    {
-      id: 'def_ca', cat: 'deficiency', severity: 'warn',
-      title: 'カルシウム(Ca)欠乏（チップバーン）',
-      sub: '新葉・生長点の葉先や縁が茶色く枯れる',
-      part: '新しい葉（上位葉）・生長点・芯',
-      keywords: 'カルシウム Ca チップバーン 葉先枯れ 縁枯れ 芯腐れ 尻腐れ 新葉 茶色 褐変 高湿 無風 蒸散不足',
-      relevantFamilies: ['キク科', 'アブラナ科', 'アブラナ科他', 'バラ科', 'ナス科'],
-      checks: [
-        '古い下葉ではなく、中心部の「新しい葉」の先端・縁から茶色〜黒く枯れ込む（カルシウムは植物体内で移動しにくいため新葉に出る）。',
-        'レタス・チンゲンサイ・いちご・ミニトマト（果頂部の尻腐れ）で特に起こりやすい。',
-        '無風・高湿度・急激な生育・高ECが重なると、養液にCaがあっても葉先まで運ばれず発症する。'
-      ],
-      mechanism: 'カルシウムは根から吸い上げた水（蒸散流）に乗って新葉へ運ばれます。高湿度・無風で蒸散が止まる、高EC・カリウム過剰・低pH（5.0未満）で根からのCa吸収が阻害される、または光・温度が強すぎて生育速度にCa供給が追いつかないと発症します。',
-      actions: (c) => [
-        `サーキュレーター等で葉の表面にやさしい気流（風速0.3〜0.5m/s目安）を当て、新葉の蒸散を促す。`,
-        `ECを測り、${c.name}の適正範囲（${c.ec_growth_ms} mS/cm）を上回っていれば真水で希釈する。`,
-        `pHを確認し、5.0未満に下がっていれば適正範囲（${c.ph_range}）へ戻す。`,
-        `室内の相対湿度が高すぎる場合は除湿・換気し、目安（${c.humidity_pct || '55-70'}%）に近づける。`,
-        `急成長が原因の場合はLED照射時間・光量（推奨 ${c.light_ppfd} PPFD / ${c.light_hours}h）が強すぎないか確認する。`
-      ],
-      prevention: '常時ゆるやかな送風を保つこと、古い循環液を定期的に全交換してカリウム過多を防ぐことが最も効果的です。',
-      source: '養液栽培研究会・各県農業試験場 生理障害診断基準'
-    },
-    {
-      id: 'def_fe', cat: 'deficiency', severity: 'warn',
-      title: '鉄(Fe)欠乏（新葉のクロロシス）',
-      sub: '新しい葉の葉脈の間だけ鮮やかに黄化・白化',
-      part: '新しい葉（上位葉・生長点付近）',
-      keywords: '鉄 Fe クロロシス 新葉 黄色 白い 葉脈間 pH 高い アルカリ pHロック',
-      relevantFamilies: ['キク科', 'ヒユ科', 'バラ科', 'シソ科', 'アブラナ科'],
-      checks: [
-        '下葉は緑のまま、中心部の「新しい葉」から葉脈だけ緑を残して葉脈の間が鮮やかな黄色〜白っぽくなる。',
-        'pH計で測ると pH 7.0 以上のアルカリ側に傾いているケースが水耕では圧倒的に多い。'
-      ],
-      mechanism: '鉄は植物体内で移動しにくい元素のため新葉から症状が出ます。水耕栽培で鉄欠乏が起きる最大の原因は「養液pHの上昇（pH 7.0以上）」により鉄が水に溶けない形へ変化（不溶化・pHロック）し、根が吸えなくなることです。リン過剰や低水温でも吸収が低下します。',
-      actions: (c) => [
-        `最優先で養液pHを測定し、7.0以上に上がっていればpHダウン剤で${c.name}の適正範囲（${c.ph_range}）へ下げる。`,
-        `養液が古い・沈殿が出ている場合は全液交換し、微量要素（キレート鉄等）を含む標準養液を作り直す。`,
-        `水温が適正（${c.water_temp_c}℃）より極端に低くないか確認する。`
-      ],
-      prevention: '週2〜3回のpHチェックを習慣にし、pH 6.5を超え始めたら早めに適正値へ戻すことで防げます。',
-      source: '養液栽培研究会・都道府県農業試験場 養液管理指針'
-    },
-    {
-      id: 'def_b', cat: 'deficiency', severity: 'warn',
-      title: 'ホウ素(B)欠乏（生長点の萎縮・奇形）',
-      sub: '新葉が縮れて奇形・コルク化、根が短く太く褐変',
-      part: '生長点・新葉・根の先端',
-      keywords: 'ホウ素 B 欠乏 生長点 萎縮 奇形 新葉 縮れ コルク 亀裂 芯止まり 根先 褐変',
-      relevantFamilies: ['アブラナ科', 'アブラナ科他', 'セリ科', 'キク科', 'バラ科'],
-      checks: [
-        '生長点の伸びが止まって萎縮・褐変し、節間が詰まって新葉が厚く縮れたり亀裂・コルク化を起こす。',
-        '根の先端も伸長が止まり、短く太くなって茶色く変色する。',
-        '水耕栽培では培地による緩衝がないため、微量要素の入れ忘れや高pHで短期間に発症しやすい。'
-      ],
-      mechanism: 'ホウ素は細胞壁の形成と生長点の分裂に不可欠で、植物体内を移動しにくいため供給が途絶えると直ちに新葉・生長点・根先に障害が出ます。微量要素液（B液等）の配合ミスやpH 7.0以上での吸収低下が主因です。',
-      actions: (c) => [
-        `液肥のA液・B液（微量要素含む）の調合比率に間違いがないか確認し、正しい比率の新しい養液へ全交換する。`,
-        `pHを${c.name}の適正範囲（${c.ph_range}）に調整する（アルカリ側ではホウ素吸収が落ちる）。`,
-        `ホウ素は過剰障害との幅が狭いため、単肥を自己判断で大量追加せず、標準配合の完全養液で立て直す。`
-      ],
-      prevention: '養液作成時にA液・B液を規定どおり計量し、高濃度の原液同士を直接混ぜて沈殿させないことが重要です。',
-      source: '農林水産省・農業試験場 微量要素欠乏診断資料'
-    },
-    {
-      id: 'def_n', cat: 'deficiency', severity: 'warn',
-      title: '窒素(N)欠乏（下葉全体が均一に黄化）',
-      sub: '古い下葉から全体的に薄緑〜黄色になり生育停滞',
-      part: '古い葉（下位葉・外葉）から株全体へ',
-      keywords: '窒素 N 欠乏 肥料不足 下葉 黄色 淡緑 黄化 育たない 小さい 低EC',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ヒユ科', 'セリ科', 'シソ科'],
-      checks: [
-        '新葉よりも「古い下葉（外葉）」から、葉脈を含めて葉全体が均一に淡い黄緑〜黄色に変わり枯れ上がる。',
-        '株全体が小さく生育が鈍い。EC計で測ると基準より明らかに低い。'
-      ],
-      mechanism: '窒素は植物体内で移動しやすい元素のため、不足すると古い下葉の窒素が分解されて新葉へ優先的に回されます。そのため下葉全体から均一に黄化します。水耕では真水ばかり足して液肥を補充しない低EC状態が主因です。',
-      actions: (c) => [
-        `養液ECを測定し、${c.name}の生育期適正値（${c.ec_growth_ms} mS/cm）まで液肥原液を少しずつ補充する。`,
-        `長期間交換していない養液は特定成分だけ枯渇していることがあるため、2〜4週間経過していれば全液交換する。`,
-        `すでに完全に枯れ上がった下葉は灰色かび病の原因になるため、清潔なハサミで取り除く。`
-      ],
-      prevention: '水位が減って水を足す際に必ずEC計を確認し、作物の生育ステージ（育苗期〜生育期）に合わせてECを維持します。',
-      source: '農業試験場・養液栽培標準マニュアル'
-    },
-    {
-      id: 'def_k', cat: 'deficiency', severity: 'warn',
-      title: 'カリウム(K)欠乏（下葉の縁焼け）',
-      sub: '古い下葉のフチから黄化〜茶色く枯れ込む',
-      part: '古い葉（下位葉）の葉縁（ふち）',
-      keywords: 'カリウム K カリ 欠乏 下葉 縁焼け フチ 黄色 褐変 枯れ 壊死',
-      relevantFamilies: ['ナス科', 'バラ科', 'キク科', 'アブラナ科'],
-      checks: [
-        '「古い下葉」の周囲（葉のフチ）から黄化し、やがて茶色く枯れ込む（縁焼け）。',
-        '新葉の葉先が枯れるカルシウム欠乏（チップバーン）と異なり、下位葉から出るのが確定ポイント。'
-      ],
-      mechanism: 'カリウムは体内で移動しやすい元素で、光合成産物の転流や水分調整を担います。不足すると古い下葉の葉縁から枯死します。果実肥大期（いちご・ミニトマト）や長期循環で養液のKが先に消耗した際に起こります。',
-      actions: (c) => [
-        `養液ECと交換履歴を確認し、古い養液なら規定配合の新しい養液へ全交換して適正EC（${c.ec_growth_ms} mS/cm）にする。`,
-        `pHが適正（${c.ph_range}）から外れていないか確認する。`,
-        `根が傷んで吸水力が落ちていないか（水温 ${c.water_temp_c}℃目安・根の色）も併せて点検する。`
-      ],
-      prevention: '循環式水耕では成分バランスが徐々に偏るため、定期的な全液交換が最も確実です。',
-      source: '農林水産省・各県農業試験場 生理障害診断基準'
-    },
-    {
-      id: 'def_mg', cat: 'deficiency', severity: 'warn',
-      title: 'マグネシウム(Mg・苦土)欠乏（下葉の葉脈間黄化）',
-      sub: '古い下葉の葉脈は緑のまま、間だけ黄色くなる',
-      part: '古い葉（下位葉・中位葉）',
-      keywords: 'マグネシウム Mg 苦土 欠乏 下葉 葉脈間 黄化 黄色 網目 酸性 低pH カリウム過剰',
-      relevantFamilies: ['アブラナ科', 'ヒユ科', 'ナス科', 'キク科', 'バラ科'],
-      checks: [
-        '「古い下葉」で、葉脈は緑色のまま葉脈の間だけが黄色くなる（網目状の黄化）。',
-        '鉄欠乏は「新葉」に出るのに対し、マグネシウム欠乏は「下葉」から出ることで確実に見分けられる。'
-      ],
-      mechanism: 'マグネシウムは葉緑素（クロロフィル）の中心元素で体内で移動しやすいため、不足すると下葉から葉緑素が抜けます。水耕では「pH 5.0未満の強酸性」や「古い養液でのカリウム蓄積による拮抗阻害」が主な原因です。',
-      actions: (c) => [
-        `pHを測定し、5.0未満へ低下していれば${c.name}の適正範囲（${c.ph_range}）へ引き上げる。`,
-        `カリウム過剰による拮抗阻害を解消するため、養液を全交換して標準バランス（EC ${c.ec_growth_ms} mS/cm）にリセットする。`,
-        `低水温（目安 ${c.water_temp_c}℃以下）が続くと根の吸収力が落ちるため水温も確認する。`
-      ],
-      prevention: 'pHの低下放置と、液肥の継ぎ足しのみによる長期循環を避けることで確実に予防できます。',
-      source: '各県農業試験場・養液栽培研究会 生理障害指針'
-    },
-    {
-      id: 'def_p', cat: 'deficiency', severity: 'warn',
-      title: 'リン(P)欠乏（下葉が暗緑〜紫色・生育停滞）',
-      sub: '下葉や葉柄が紫がかり、根と株の伸びが止まる',
-      part: '古い葉（下位葉）・葉柄・茎・根',
-      keywords: 'リン P リン酸 欠乏 紫 暗緑色 葉柄 茎 赤紫 低温 低水温 生育不良',
-      relevantFamilies: ['アブラナ科', 'ナス科', 'キク科', 'バラ科'],
-      checks: [
-        '下葉の光沢が失われて濃い暗緑色になり、葉裏・葉柄・茎が紫色（アントシアニン色）を帯びる。',
-        '株全体の生育と根の伸びが明らかに遅い（もともと紫色の品種＝サニーレタス等と混同しないこと）。'
-      ],
-      mechanism: 'リンはエネルギー代謝と根の伸長に不可欠です。水耕では「水温が15℃を下回る低温」や「pH 7.0以上／5.0未満の極端なpH」でリンの吸収が大きく低下します。',
-      actions: (c) => [
-        `水温を測定し、${c.name}の適正水温（${c.water_temp_c}℃）を大きく下回っていれば室温・タンク保温を見直す。`,
-        `pHを適正範囲（${c.ph_range}）、ECを適正範囲（${c.ec_growth_ms} mS/cm）へ調整する。`,
-        `原液混合ミスでリン酸カルシウムの白い沈殿がタンク底に発生していないか確認し、沈殿があれば全液交換する。`
-      ],
-      prevention: '冬場の低水温対策と、A液・B液を必ず水で希釈しながら順番に投入する調合手順を守ることが大切です。',
-      source: '農業試験場 栄養障害診断指針'
-    },
-
-    // ===== 2. 過剰施肥・EC/pHトラブル (5種) =====
-    {
-      id: 'ex_ec', cat: 'excess', severity: 'danger',
-      title: '高EC・濃度障害（肥料の濃すぎ・生理的干ばつ）',
-      sub: '葉色が異常に濃緑・萎れ・葉先焼け・根の伸長停止',
-      part: '株全体・葉先・根',
-      keywords: '高EC 濃度障害 肥料過多 過剰施肥 濃い 萎れ しおれ 苦味 葉先焼け 生理的干ばつ 浸透圧',
-      relevantFamilies: ['バラ科', 'キク科', 'シソ科', 'アブラナ科', 'マイクログリーン'],
-      checks: [
-        '水は十分にあるのに葉が萎れ、葉色が異常に濃い暗緑色になる（葉先焼けや強い苦味が出やすい）。',
-        '根が茶色く縮れて伸びが止まり、EC計で測ると作物の適正上限を大きく超えている。',
-        '特に低ECを好むいちご・ハーブ・育苗中の幼苗で深刻化しやすい。'
-      ],
-      mechanism: '養液の塩類濃度（EC）が高すぎると、浸透圧の関係で根が水を吸い上げられなくなる「生理的干ばつ」が起きます。夏場に蒸散で水だけ減り液肥が濃縮されることも典型的な原因です。',
-      actions: (c) => [
-        `直ちに真水（水道水）を加えて希釈し、${c.name}の適正EC（生育期 ${c.ec_growth_ms} ／ 育苗期 ${c.ec_seedling_ms} mS/cm）まで下げる。`,
-        `根が傷んで萎れが強い場合は、一時的に薄めの養液（EC ${c.ec_seedling_ms} mS/cm）または真水で半日〜1日養生する。`,
-        `同じタンクに繋がる別品目（例：いちご等）と適正ECが合っているか確認する。`
-      ],
-      prevention: '減水補充はまず真水で行い、EC計で数値を確認してから必要な分だけ液肥を足してください。',
-      source: '養液栽培研究会・種苗会社公式養液管理基準'
-    },
-    {
-      id: 'ex_n', cat: 'excess', severity: 'warn',
-      title: '窒素(N)過剰（暗緑・軟弱繁茂・病害虫誘発）',
-      sub: '葉が異常に濃緑で柔らかく茂りすぎ・つるぼけ',
-      part: '株全体・茎葉',
-      keywords: '窒素 N 過剰 過多 濃緑 軟弱 茂りすぎ つるぼけ 苦い 軟腐病 うどんこ病 アブラムシ',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ナス科', 'バラ科', 'ヒユ科'],
-      checks: [
-        '葉が不自然な暗緑色で大きく軟弱に茂り、茎が倒れやすい・葉が縮れやすい。',
-        'ミニトマトやいちごでは葉ばかり茂って花や実がつきにくくなる（つるぼけ）。',
-        '軟腐病・うどんこ病・アブラムシ・チップバーンが同時に増えやすい。'
-      ],
-      mechanism: '窒素過多により細胞壁が薄く水っぽい軟弱組織になり、耐病性・耐虫性が低下します。また収穫物の硝酸イオン濃度が上がりえぐみ・苦味が増えます。',
-      actions: (c) => [
-        `ECを測定し、${c.name}の適正値（${c.ec_growth_ms} mS/cm）の下限寄りへ真水で希釈する。`,
-        `光量不足が重なると軟弱化が加速するため、推奨光量（${c.light_ppfd} PPFD）と株間（${c.spacing_cm_min}〜${c.spacing_cm_max}cm）を確保する。`,
-        `収穫前2〜3日前にECをやや下げて管理すると、葉菜の食味改善・硝酸低減にも有効。`
-      ],
-      prevention: '育苗期から高ECを与えず、適正ECと十分な光量・株間のバランスを保つことが重要です。',
-      source: '農林水産省・各県農業試験場 施肥管理基準'
-    },
-    {
-      id: 'ex_k', cat: 'excess', severity: 'warn',
-      title: 'カリウム(K)過剰（Ca・Mg吸収の拮抗阻害）',
-      sub: '古い循環液でチップバーンと下葉黄化が同時発生',
-      part: '新葉（Ca欠乏誘発）＋下葉（Mg欠乏誘発）',
-      keywords: 'カリウム K 過剰 拮抗 チップバーン 苦土欠乏 マグネシウム 古い養液 循環 バランス崩れ',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ナス科', 'バラ科'],
-      checks: [
-        'EC自体は適正なのに、カルシウム欠乏（新葉の葉先枯れ）やマグネシウム欠乏（下葉の葉脈間黄化）が止まらない。',
-        '何週間も全液交換せず、原液を継ぎ足し続けている循環タンクで起こりやすい。'
-      ],
-      mechanism: '植物はカリウムを「ぜいたく吸収」する性質があり、養液中にカリウムが過剰になると、同じプラスイオンであるカルシウム（Ca）やマグネシウム（Mg）の根からの吸収を強く妨げます（イオン拮抗作用）。',
-      actions: (c) => [
-        `EC調整だけでは成分比率の偏りが直らないため、タンクの養液を一度すべて抜き、規定配合の新しい養液へ全液交換する。`,
-        `交換後は${c.name}の適正EC（${c.ec_growth_ms} mS/cm）・適正pH（${c.ph_range}）に合わせる。`
-      ],
-      prevention: '循環式（NFT・噴霧式）では2〜4週間ごとの定期的な全液交換をスケジュール化すると防げます。',
-      source: '養液栽培研究会 養液成分バランス管理指針'
-    },
-    {
-      id: 'ex_b', cat: 'excess', severity: 'warn',
-      title: 'ホウ素(B)過剰（下葉の縁枯れ・落下傘葉）',
-      sub: '古い下葉の縁が黄化→内巻き（落下傘状）→壊死斑',
-      part: '古い葉（下位葉）の葉縁',
-      keywords: 'ホウ素 B 過剰 落下傘葉 葉が巻く 内巻き 下葉 縁枯れ 壊死 微量要素入れすぎ',
-      relevantFamilies: ['キク科', 'アブラナ科', 'バラ科', 'ナス科', 'セリ科'],
-      checks: [
-        'ホウ素欠乏（新葉に出る）とは逆に、「古い下葉」の葉縁が黄化して内側に巻き込み（落下傘葉）、やがて褐色の壊死斑になる。',
-        '微量要素剤を規定量以上に追加した直後に起こりやすい。'
-      ],
-      mechanism: 'ホウ素は蒸散流で葉の先端・縁に集積しやすく、適正濃度と過剰障害の境界が非常に狭い微量元素です。過剰になると古い葉の縁から細胞が壊死します。',
-      actions: (c) => [
-        `直ちにタンクの養液を全量廃棄して洗浄し、規定倍率どおりに調合した新しい養液（EC ${c.ec_growth_ms} mS/cm）へ入れ替える。`,
-        `微量要素の単体追加は行わない。`
-      ],
-      prevention: '液肥原液・微量要素は必ず計量カップやシリンジで正確に計り、目分量で足さないことが鉄則です。',
-      source: '農業試験場 微量要素過剰障害診断資料'
-    },
-    {
-      id: 'ph_lock', cat: 'excess', severity: 'danger',
-      title: 'pH異常（pHロック：7.0以上または5.0未満）',
-      sub: '肥料は入っているのに欠乏症・生育不良が出る',
-      part: '新葉（高pH時）または下葉・根（低pH時）',
-      keywords: 'pH 異常 pHロック 酸性 アルカリ 7.0 5.0 鉄欠乏 マグネシウム ほうれん草',
-      relevantFamilies: ['ヒユ科', 'キク科', 'アブラナ科', 'バラ科', 'シソ科'],
-      checks: [
-        'pH 7.0以上：鉄・マンガン・ホウ素・リンが不溶化し、新葉が黄色〜白くなる。',
-        'pH 5.0未満：根が傷み、カルシウム・マグネシウムの吸収が阻害される。',
-        '特にほうれん草等のヒユ科は酸性（pH 6.0未満）に弱く、6.0〜7.0管理が必要。'
-      ],
-      mechanism: '養液のpHが適正域を外れると、タンクに肥料成分が存在していても化学的沈殿や根の機能低下で吸収できなくなります。また植物の生育に伴いアンモニア態／硝酸態窒素の吸収バランスでpHは自然に変動します。',
-      actions: (c) => [
-        `pH計で現在値を確認し、${c.name}の適正pH（${c.ph_range}）へ少しずつ調整する（一度に0.5以上急変させない）。`,
-        `pHが高いときはpHダウン剤、低いときはpHアップ剤（または水道水希釈・全液交換）で補正する。`,
-        `pH計の電極は月に1回程度、標準液で校正すると誤判定を防げる。`
-      ],
-      prevention: '「養液点検」機能で週2〜3回pHを記録し、変動のクセを把握しておくと安定します。',
-      source: '養液栽培研究会・都道府県農業試験場 pH管理基準'
-    },
-
-    // ===== 3. 病害・藻類 (7種：水耕で実発生する主要病害) =====
-    {
-      id: 'dis_pythium', cat: 'disease', severity: 'danger', isPestOrDisease: true,
-      title: 'ピシウム根腐病（水耕で最も警戒すべき根の病害）',
-      sub: '根が茶〜黒く腐敗・ぬめり、日中に萎れて全株へ拡大',
-      part: '根全体・株全体（日中萎れ・下葉黄化）',
-      keywords: 'ピシウム 根腐病 根腐れ 根 茶色 黒い ぬめり 萎れ 高水温 25℃ 酸素不足 伝染',
-      relevantFamilies: ['キク科', 'ヒユ科', 'アブラナ科', 'シソ科', 'バラ科', 'セリ科'],
-      checks: [
-        '健康な白い根が褐色〜黒色に変色してぬめり、引っ張ると簡単に皮がむけてちぎれる。',
-        '光が当たると日中しおれ、下葉が黄化して急激に生育が止まる。',
-        '水温25℃以上・溶存酸素不足で遊走子が養液中を泳ぎ回り、同じタンクの全株へ急速に広がる。'
-      ],
-      mechanism: '糸状菌様生物（卵菌類 Pythium spp.）が原因です。高水温による根の衰弱と酸素不足で爆発的に増殖し、循環養液を通じて同系統のパネル全体へ感染します。',
-      actions: (c) => [
-        `発病株は養液へ根片を落とさないよう静かに抜き取り、ビニール袋に密封して処分する。`,
-        `水温を測定し、${c.name}の適正水温（${c.water_temp_c}℃、絶対上限25℃未満）まで下げる。`,
-        `エアレーション（酸素供給）を強化し、NFTは流量低下がないか・噴霧式はノズル詰まりがないか点検する。`,
-        `多発した場合はタンク・配管・パネルをすべて洗浄し、中性次亜塩素酸カルシウム等で適切に消毒後、新しい養液で再開する。`
-      ],
-      prevention: '水温20℃前後の維持、タンク遮光・断熱、収穫ごとのパネル・カップ洗浄消毒が最大の予防策です。',
-      source: '農林水産省・群馬県/愛知県/長崎県 病害虫防除所・農業試験場'
-    },
-    {
-      id: 'dis_botrytis', cat: 'disease', severity: 'danger', isPestOrDisease: true,
-      title: '灰色かび病（Botrytis cinerea）',
-      sub: '弱った下葉や傷口が水浸状に腐り、灰色の粉状カビが発生',
-      part: '下葉・枯れ葉・傷口・株元・花/果実',
-      keywords: '灰色かび病 灰色 カビ ほこり ふわふわ 下葉 枯れ葉 多湿 過密 蒸れ',
-      relevantFamilies: ['キク科', 'バラ科', 'ナス科', 'アブラナ科', 'シソ科'],
-      checks: [
-        '黄化した下葉・枯れ葉・チップバーンの傷口から水浸状の褐色病斑が広がり、表面に「灰色の粉（胞子）状のカビ」が密生する。',
-        '株間が狭く蒸れている、湿度が高い（80%超）、枯れ葉を放置している環境で多発する。'
-      ],
-      mechanism: '糸状菌（Botrytis cinerea）は健康な葉より「枯死部・傷口」から侵入して増殖し、大量の胞子を空気中に飛ばして周囲の株へ伝染します。',
-      actions: (c) => [
-        `カビが出た葉・枯れ葉・発病株を胞子が飛ばないよう静かに袋へ入れて取り除く（作業後は手とハサミを消毒）。`,
-        `送風・換気・除湿を行い、室内の湿度を70%以下（${c.name}目安：${c.humidity_pct || '55-70'}%）に下げる。`,
-        `過密になっている場合は周囲を間引き・早採り収穫し、株間（${c.spacing_cm_min}〜${c.spacing_cm_max}cm）の風通しを回復させる。`
-      ],
-      prevention: '枯れた下葉をこまめに取り除くこと、チップバーンを防ぐこと、過密植えを避けることが確実な予防策です。',
-      source: '農林水産省・都道府県病害虫防除所 病害虫発生予察資料'
-    },
-    {
-      id: 'dis_downy', cat: 'disease', severity: 'danger', isPestOrDisease: true,
-      title: 'べと病（葉表の角ばった黄斑＋葉裏の霜状カビ）',
-      sub: '葉脈で区切られた多角形の淡黄斑、葉裏に白〜灰紫のカビ',
-      part: '葉表（多角形黄斑）と葉裏（白い霜状カビ）',
-      keywords: 'べと病 葉裏 白いカビ 霜状 ビロード 多角形 黄斑 結露 レタス ほうれん草 アブラナ科',
-      relevantFamilies: ['キク科', 'ヒユ科', 'アブラナ科', 'アブラナ科他'],
-      checks: [
-        '葉の表に「葉脈で区切られた角ばった（多角形の）淡黄色〜淡褐色の斑点」が出る。',
-        'その真裏（葉裏）を見ると、白〜灰紫色の霜状・ビロード状のカビが生えている（うどんこ病は主に葉表に粉状）。',
-        'レタス・ほうれん草・小松菜・チンゲンサイ等で特に重要な病害。'
-      ],
-      mechanism: '卵菌類（レタスべと病菌・ほうれん草べと病菌等）による病害で、高湿度・結露（葉面濡れ）・種子伝染が主な原因です。胞子が空気中で飛散し急速に拡がります。',
-      actions: (c) => [
-        `発病した株・葉は胞子が広がる前に速やかにビニール袋で覆って抜き取り処分する。`,
-        `結露や水滴が葉につかないよう換気・送風を徹底し、昼夜の急激な温度差を避ける（${c.name}適温：${c.temp_growth_c}℃）。`,
-        `作業時の手や器具を介した伝染を防ぐため、病株に触れた後は必ず洗浄・消毒する。`
-      ],
-      prevention: '信頼できるメーカーの健全種子（抵抗性品種）を選ぶこと、葉を濡らさないこと、湿度70%以下＋通風維持が基本です。',
-      source: '日本植物防疫協会・各県病害虫防除所 診断ハンドブック'
-    },
-    {
-      id: 'dis_softrot', cat: 'disease', severity: 'danger', isPestOrDisease: true,
-      title: '軟腐病（株元がドロドロに溶け強い悪臭）',
-      sub: '傷口から侵入し水浸状に軟化腐敗・独特の強い悪臭',
-      part: '株元・地際部・葉柄・結球部',
-      keywords: '軟腐病 悪臭 臭い ドロドロ 溶ける 腐敗 細菌 株元 傷 アブラナ科 レタス',
-      relevantFamilies: ['アブラナ科', 'アブラナ科他', 'キク科', 'セリ科'],
-      checks: [
-        '株元や葉柄が水浸状に軟化してドロドロに溶け崩れ、ツンとする「強烈な悪臭」がする（確定サイン）。',
-        '害虫の食害痕・作業時の傷・窒素過多（高EC）・高温多湿が引き金になりやすい。'
-      ],
-      mechanism: '軟腐病菌（Pectobacterium属などの細菌）が傷口や気孔から侵入し、ペクチン分解酵素で植物組織を溶かします。細菌病のためカビ系の殺菌剤は効きません。',
-      actions: (c) => [
-        `発病株は養液やパネルに汁を落とさないよう即座に袋へ入れて廃棄する。`,
-        `発病株に触れたハサミ・ピンセット・手は石けん洗浄およびアルコール等で必ず消毒する（器具伝染が非常に強い）。`,
-        `ECが高すぎないか確認し（${c.name}適正 ${c.ec_growth_ms} mS/cm）、窒素過多と高温多湿（適温 ${c.temp_growth_c}℃）を改善する。`
-      ],
-      prevention: '収穫・手入れ時に株を傷つけない、害虫を防ぐ、高EC・過密を避けることが鉄則です。',
-      source: '農林水産省・各県病害虫防除所 細菌病防除指針'
-    },
-    {
-      id: 'dis_powdery', cat: 'disease', severity: 'warn', isPestOrDisease: true,
-      title: 'うどんこ病（葉表に小麦粉状の白いカビ）',
-      sub: '葉の表を中心に白い粉をまぶしたような斑点が広がる',
-      part: '葉の表（進行すると葉裏・茎・葉柄にも）',
-      keywords: 'うどんこ病 白い粉 小麦粉 葉表 カビ 通風不足 窒素過多 いちご ハーブ アブラナ科',
-      relevantFamilies: ['バラ科', 'アブラナ科', 'ナス科', 'シソ科', 'キク科'],
-      checks: [
-        '主に「葉の表面」に、小麦粉を薄くまぶしたような円形の白い粉状カビが現れ、次第に葉全体へ広がる。',
-        '葉裏に霜状カビが出るべと病とは、白い粉が葉表に出る点で見分けられる。',
-        '比較的乾燥気味でも、風通し不良・日照不足・窒素過多が重なると発生しやすい。'
-      ],
-      mechanism: '糸状菌（うどんこ病菌）が葉の表面に菌糸を伸ばして養分を吸い取り、光合成を阻害します。胞子が風で周囲へ広がります。',
-      actions: (c) => [
-        `発病初期の葉を胞子が舞わないよう濡れティッシュ等で包みながら早めに摘み取り処分する。`,
-        `光量（推奨 ${c.light_ppfd} PPFD）と株間の風通しを確保し、窒素過多（高EC）なら適正EC（${c.ec_growth_ms} mS/cm）へ調整する。`,
-        `特定防除資材（重曹系・食酢・食用油脂系など）や登録資材を使う場合は、必ず薬害テストと適用確認を行う。`
-      ],
-      prevention: '過密栽培と窒素過多を避け、葉が重ならない株間管理と定期的な観察で初期に摘み取ることが最も確実です。',
-      source: '農林水産省・都道府県病害虫防除所・タキイ種苗 病害図鑑'
-    },
-    {
-      id: 'dis_anthracnose', cat: 'disease', severity: 'danger', isPestOrDisease: true,
-      title: 'いちご炭そ病（葉柄・ランナーの黒褐色くぼみ斑）',
-      sub: '葉柄に黒褐色のくぼんだ楕円斑・急激な萎凋枯死',
-      part: 'いちごの葉柄・ランナー・クラウン（株元）・葉',
-      keywords: '炭そ病 いちご 苺 ランナー 葉柄 黒褐色 くぼみ 萎凋 急死 枯死 水しぶき',
-      relevantFamilies: ['バラ科'],
-      checks: [
-        'いちごの葉柄やランナーに、少しくぼんだ楕円形の黒褐色〜黒色の病斑ができる。',
-        '葉に黒褐色の円形小斑点が出たり、元気だった株がクラウン腐敗で突然しおれて枯死する。',
-        '高温期（25℃以上）に水しぶき・葉面濡れがあると爆発的に伝染する。'
-      ],
-      mechanism: '糸状菌（Colletotrichum属）によるいちご最重要病害です。発病部で作られた胞子が水滴の跳ね返りや作業者の手を介して隣接株へ次々と感染します。',
-      actions: () => [
-        `発病株は治療できないため、周囲への感染拡大を防ぐため速やかに抜き取り密封処分する（隣接株も厳重観察）。`,
-        `頭上からの水やり・霧吹き・水しぶきを厳禁にし、葉やクラウンを絶対に濡らさない。`,
-        `発病株に触れた手・ハサミは徹底消毒し、室温を20℃前後・湿度70%以下で涼しく通風良く管理する。`
-      ],
-      prevention: '健全な無病苗の導入、頭上灌水・飛沫の徹底排除、高温多湿の回避が絶対条件です。',
-      source: '農林水産省・各県農業試験場 いちご炭そ病防除対策指針'
-    },
-    {
-      id: 'dis_algae', cat: 'disease', severity: 'warn',
-      title: '藻類（アオコ・緑藻）の繁殖',
-      sub: 'スポンジ・パネル穴・タンク内が緑〜茶色にぬめる',
-      part: '培地スポンジ表面・空き穴・タンク内・配管',
-      keywords: '藻 藻類 アオコ 緑藻 コケ 緑色 ぬめり 光漏れ 遮光 ノズル詰まり コバエ',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ヒユ科', 'セリ科', 'シソ科', 'バラ科', 'ナス科'],
-      checks: [
-        '養液が触れるスポンジ表面や空き穴のフチ、半透明チューブ・タンク内に緑色〜茶色のぬめりが発生する。',
-        '藻類自体は植物の病原菌ではないが、「養液の酸素低下」「噴霧ノズル目詰まり」「クロバネキノコバエの発生源」になる。'
-      ],
-      mechanism: '水＋液肥（窒素・リン）＋光（LED）の3条件が揃うと藻類は必ず繁殖します。空き穴を塞がずにLEDを点灯すると数日で発生します。',
-      actions: () => [
-        `使っていない空き穴はすべて遮光キャップ（アルミホイルや遮光カバー等）で確実に塞ぐ。`,
-        `タンク・透明ホース・水位計など光が当たる箇所をアルミシートや黒シートで完全遮光する。`,
-        `収穫後の空きパネル・カップ・タンクはブラシでしっかり洗い、藻を落としてから次作へ使う。`
-      ],
-      prevention: '「養液に1ミリも光を当てない」遮光徹底が唯一の根本対策です。',
-      source: '養液栽培研究会 施設衛生管理マニュアル'
-    },
-
-    // ===== 4. 害虫・食害 (7種：室内・施設水耕で実発生する主要害虫) =====
-    {
-      id: 'pest_aphid', cat: 'pest', severity: 'warn', isPestOrDisease: true,
-      title: 'アブラムシ（新芽・葉裏に群生・ベタつき）',
-      sub: '緑〜黒の微小虫が新芽や葉裏にびっしり・葉が縮れる',
-      part: '新芽・生長点・葉の裏',
-      keywords: 'アブラムシ 虫 新芽 葉裏 群生 縮れ ベタベタ 甘露 すす病 ウイルス 黄色トラップ',
-      relevantFamilies: ['アブラナ科', 'アブラナ科他', 'キク科', 'シソ科', 'バラ科', 'ナス科', 'セリ科'],
-      checks: [
-        '体長1〜3mmほどの緑・黄・黒色の虫が新芽や葉裏に群生して汁を吸う。',
-        '葉が内側に縮れ、排泄物（甘露）で葉がベタベタし、黒いかび（すす病）やウイルス病を引き起こす。'
-      ],
-      mechanism: '羽のある成虫が窓・換気口・衣服に付いて室内へ侵入し、単為生殖（メスだけで出産）で短期間に爆発的に増えます。窒素過多の軟弱な株を特に好みます。',
-      actions: (c) => [
-        `発見初期は粘着テープでそっと取るか、被害が集中した葉・芽を袋に入れて除去する。`,
-        `「黄色粘着トラップ」を作物の生長点と同じ高さに設置し、飛来成虫を早期捕獲・発生監視する。`,
-        `換気口・出入口に0.4mm目合いの防虫ネットやシルバーマルチ/反射材を活用して侵入を断つ。`,
-        `窒素過多（高EC）を修正し、${c.name}の適正EC（${c.ec_growth_ms} mS/cm）を守る。`
-      ],
-      prevention: '室内への持ち込み防止（外作業後の着替え・0.4mm防虫ネット・黄色トラップ常設）が最も確実です。',
-      source: '農林水産省 IPM（総合的病害虫管理）実践指標・病害虫防除所'
-    },
-    {
-      id: 'pest_mite', cat: 'pest', severity: 'danger', isPestOrDisease: true,
-      title: 'ハダニ（葉表の細かい白カスリ・クモの巣状糸）',
-      sub: '葉が白くカスリ状に抜け、葉裏に極小の赤い点や細い糸',
-      part: '葉裏（寄生）と葉表（白〜黄の細かいカスリ斑）',
-      keywords: 'ハダニ ダニ カスリ 白い点 斑点 クモの巣 糸 乾燥 高温 いちご バジル',
-      relevantFamilies: ['バラ科', 'シソ科', 'ナス科', 'キク科', 'アブラナ科'],
-      checks: [
-        '葉表に針で突いたような白〜黄色の細かいカスリ状斑点が無数に出て、葉のツヤが失われる。',
-        '葉裏をルーペやスマホ拡大で見ると0.5mmほどの動く点（赤〜淡黄）があり、多発すると極細のクモの巣状の糸を張る。',
-        '高温・低湿度（乾燥）環境で特にいちご・バジル・ミニトマト等で急増する。'
-      ],
-      mechanism: 'クモの仲間（ハダニ類）が葉裏から細胞汁液を吸うため光合成力が急落します。乾燥を好み水に弱い性質があります。',
-      actions: (c) => [
-        `糸を張るほど多発した葉・株は拡散源になるため、袋で包んで早めに除去する。`,
-        `ハダニは水に弱いため、軽症時は葉裏を丁寧に水洗い・拭き取りして物理的に密度を下げる（※いちご等、病害が出やすい株は水滴を残さず送風乾燥させる）。`,
-        `室内の過度な乾燥を避け、${c.name}の適正湿度（${c.humidity_pct || '55-70'}%）と適温（${c.temp_growth_c}℃）を保つ。`
-      ],
-      prevention: '苗の導入時チェック、乾燥しすぎ防止、葉裏の週1回点検による早期発見が最も重要です。',
-      source: '農林水産省・各県病害虫防除所 ハダニ防除マニュアル'
-    },
-    {
-      id: 'pest_thrips', cat: 'pest', severity: 'warn', isPestOrDisease: true,
-      title: 'アザミウマ／スリップス（銀白色のカスリ傷＋黒い微小糞）',
-      sub: '葉や花に銀白色の擦り傷とゴマ粒より小さい黒い糞',
-      part: '新葉・葉裏・花・生長点',
-      keywords: 'アザミウマ スリップス 銀色 銀白色 カスリ 傷 黒い点 糞 青色トラップ ウイルス',
-      relevantFamilies: ['キク科', 'バラ科', 'ナス科', 'シソ科', 'ヒガンバナ科'],
-      checks: [
-        '体長1〜2mmの細長い微小虫が葉や花を舐めるように加害し、表面が「銀白色のカスリ傷」になる。',
-        '傷の周りに「極小の黒い点（糞）」が点在するのがハダニとの決定的な見分けポイント。',
-        'トマト黄化えそウイルス（TSWV）などのウイルス病を媒介するため要注意。'
-      ],
-      mechanism: '微小なため一般的な1mm防虫ネットをすり抜けて侵入します。花や新芽の隙間に隠れるため気づきにくい害虫です。',
-      actions: () => [
-        `アザミウマが強く誘引される「青色粘着トラップ」を株の近くに設置し、発生監視と捕殺を行う。`,
-        `侵入経路の換気口・窓には目合い0.4mm以下の細目防虫ネットを使用する。`,
-        `被害が大きい葉や花は速やかに摘み取り、株元のゴミ・枯れ葉を清掃して蛹化場所をなくす。`
-      ],
-      prevention: '0.4mm細目ネット＋青色粘着トラップ＋外部からの苗持ち込み時検疫がIPMの基本です。',
-      source: '農林水産省 IPM実践指標・都道府県病害虫防除所'
-    },
-    {
-      id: 'pest_whitefly', cat: 'pest', severity: 'warn', isPestOrDisease: true,
-      title: 'コナジラミ（葉を揺らすと白い小虫がフワフワ飛ぶ）',
-      sub: '葉裏に白い1〜2mmの微小成虫・甘露ですす病を誘発',
-      part: '葉裏（成虫・幼虫・卵）',
-      keywords: 'コナジラミ 白い虫 飛ぶ 葉裏 甘露 すす病 黄色トラップ トマト ハーブ',
-      relevantFamilies: ['ナス科', 'シソ科', 'キク科', 'アブラナ科', 'バラ科'],
-      checks: [
-        '株を軽く揺らすと、体長1〜2mmの真っ白な小さな虫がフワフワと飛び立つ。',
-        '葉裏に半透明〜白の扁平な幼虫がびっしり張り付き、甘露ですす病（黒い汚れ）を起こす。'
-      ],
-      mechanism: 'オンシツコナジラミやタバココナジラミが葉裏から吸汁し、ウイルス病を媒介することもあります。',
-      actions: () => [
-        `「黄色粘着トラップ」を株のすぐ上に設置し、飛翔する成虫を捕獲する。`,
-        `0.4mm防虫ネットで外部からの侵入を遮断し、幼虫が密集した下葉は袋に入れて処分する。`,
-        `粘着テープや掃除機の弱吸引（葉を傷めない距離）で成虫密度を物理的に落とす方法も初期に有効。`
-      ],
-      prevention: '黄色粘着トラップによる早期察知と、外部の園芸植物を栽培室へ持ち込まない衛生管理が鍵です。',
-      source: '農林水産省・都道府県病害虫防除所 IPM防除指針'
-    },
-    {
-      id: 'pest_gnat', cat: 'pest', severity: 'warn', isPestOrDisease: true,
-      title: 'クロバネキノコバエ（スポンジ周りを飛ぶ黒い小ハエ）',
-      sub: '湿ったスポンジや藻の周りを飛ぶ小ハエ・幼虫が根を食害',
-      part: 'スポンジ表面・藻の発生部・根・株元',
-      keywords: 'クロバネキノコバエ コバエ 小ハエ 黒いハエ 虫 幼虫 スポンジ 藻 根食害',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ヒユ科', 'セリ科', 'シソ科', 'バラ科', 'ナス科'],
-      checks: [
-        '体長2〜3mmの黒く細い小ハエが、湿ったスポンジや藻が生えた穴の周りを飛び回る・歩き回る。',
-        '半透明で頭が黒い小さな幼虫（ウジ状）が湿った培地や根・茎を食害し、幼苗の萎れや根腐れを誘発する。'
-      ],
-      mechanism: '成虫は「湿った培地・藻類・腐敗した有機物」に好んで産卵します。室内水耕で最もよく発生するコバエ類です。',
-      actions: () => [
-        `最大の発生源である「藻類」を断つため、空き穴の遮光キャップ・タンク完全遮光・藻のついたスポンジ/パネル洗浄を徹底する。`,
-        `「黄色粘着トラップ」をパネル面に近い低い位置へ設置して成虫を大量捕殺する。`,
-        `枯れ葉・落ちた根くず・床の水たまりを徹底清掃し、産卵場所をゼロにする。`
-      ],
-      prevention: '「完全遮光で藻を生やさないこと」と「枯れ葉を放置しないこと」で発生を劇的に抑えられます。',
-      source: '農林水産省・農業試験場 施設水耕害虫防除資料'
-    },
-    {
-      id: 'pest_leafminer', cat: 'pest', severity: 'warn', isPestOrDisease: true,
-      title: 'ハモグリバエ／エカキムシ（葉に白い蛇行線）',
-      sub: '葉の内部に絵を描いたような白いクネクネした食害痕',
-      part: '葉の内部（表皮の下）',
-      keywords: 'ハモグリバエ エカキムシ 絵描き虫 白い線 蛇行 筋 模様 食害 バジル いちご',
-      relevantFamilies: ['アブラナ科', 'シソ科', 'キク科', 'セリ科', 'バラ科', 'ナス科'],
-      checks: [
-        '葉の表面に、白〜淡黄色の「クネクネと蛇行した細い線状の模様」が現れる（確定サイン）。',
-        '線の先端をよく見ると、葉肉の中に小さな黄色い幼虫（ウジ）が入っている。'
-      ],
-      mechanism: '体長2mmほどの小さなハエが葉に産卵し、孵化した幼虫が葉の内部を食べ進みます。食害痕は商品価値を大きく損ないます。',
-      actions: () => [
-        `幼虫が葉の中にいるうちに、白い線が入った葉を早めに摘み取って密封処分する（または線の先端の幼虫を指で潰す）。`,
-        `成虫の侵入と産卵を防ぐため、0.4〜1mm防虫ネットと「黄色粘着トラップ」を設置する。`
-      ],
-      prevention: '初期の被害葉を放置して室内に羽化させない（次世代を作らせない）ことが最重要ポイントです。',
-      source: '農林水産省・都道府県病害虫防除所 害虫図鑑'
-    },
-    {
-      id: 'pest_dbm', cat: 'pest', severity: 'danger', isPestOrDisease: true,
-      title: 'コナガ（アブラナ科の葉に窓あき・穴あき食害）',
-      sub: '葉裏から透ける窓あき食害→穴あき、生長点食害で芯止まり',
-      part: 'アブラナ科の葉裏・生長点（芯）',
-      keywords: 'コナガ 青虫 イモムシ 幼虫 穴 穴あき 窓あき 食害 食われた 小松菜 チンゲンサイ 水菜 わさび菜',
-      relevantFamilies: ['アブラナ科', 'アブラナ科他'],
-      checks: [
-        '小松菜・チンゲンサイ・水菜・わさび菜・ルッコラ・ケール等の「アブラナ科」に集中発生。',
-        '若齢幼虫が葉裏から表皮だけ残して食べる「窓あき症状」→成長すると葉に穴が開き、生長点（芯）を食べられると芯止まりする。',
-        '体長1cmほどの淡緑色の幼虫で、触ると激しくくねって糸を吐きぶら下がる。'
-      ],
-      mechanism: 'アブラナ科の最重要害虫で、繁殖速度が非常に速く薬剤抵抗性もつきやすいことが公的機関から警告されています。',
-      actions: () => [
-        `発見したら葉裏・生長点を中心に卵・幼虫・網目状の繭（サナギ）を丁寧に見つけて捕殺し、食害葉を除去する。`,
-        `出入口・換気口に1mm以下の防虫ネットを張り、成虫（小さな灰褐色の蛾）の室内侵入を徹底阻止する。`,
-        `施設栽培でやむを得ず薬剤を使う場合は、抵抗性対策として同一系統の連用を避け、水耕登録のあるBt菌製剤等の基準を確認する。`
-      ],
-      prevention: '室内水耕では防虫ネットによる物理遮断と、葉裏の定期チェックによる初期捕殺が最も確実です。',
-      source: '農林水産省・各県病害虫防除所 コナガ防除指針'
-    },
-
-    // ===== 5. 環境・装置・育て方ガイド (6種) =====
-    {
-      id: 'env_leggy', cat: 'env', severity: 'warn',
-      title: '徒長（ひょろひょろ間延び・倒れやすい）',
-      sub: '茎や胚軸が細長く伸びて株が締まらない',
-      part: '茎・胚軸（双葉の下）・葉柄',
-      keywords: '徒長 ひょろひょろ 間延び 倒れる 細い 光不足 過密 高温 育苗',
-      relevantFamilies: ['キク科', 'アブラナ科', 'セリ科', 'シソ科', 'マイクログリーン'],
-      checks: [
-        '発芽直後の双葉の下（胚軸）や葉柄が細長く伸び、株が横に倒れやすい。',
-        'LEDまでの距離が遠すぎる、照射時間が短い、株間が過密で隣と光を奪い合っている、室温が高すぎる場合に発生。'
-      ],
-      mechanism: '植物は光が足りないと「光を探して上へ伸びる性質（避陰反応）」が働き、高温や過密が加わるとさらに軟弱に徒長します。',
-      actions: (c) => [
-        `発芽を確認したら遅れずにLEDを当て、${c.name}の推奨光量（${c.light_ppfd} PPFD / ${c.light_hours}h）を確保する。`,
-        `育苗トレイはLEDから遠すぎない高さ（目安15〜20cm程度、葉焼けしない距離）に調整する。`,
-        `室温 ${c.temp_growth_c}℃・水温 ${c.water_temp_c}℃ の適温帯を守り、株間（${c.spacing_cm_min}〜${c.spacing_cm_max}cm）を確保する。`,
-        `育苗期は薄めのEC（${c.ec_seedling_ms} mS/cm）から始め、ゆるやかな送風で茎を丈夫にする。`
-      ],
-      prevention: '「発芽直後の速やかな点灯」と「最適配置シミュレーターによる株間・条間の確保」で防げます。',
-      source: '農業試験場・植物工場育苗標準マニュアル'
-    },
-    {
-      id: 'env_bolting', cat: 'env', severity: 'warn',
-      title: 'とう立ち・花芽発生（茎立ち・苦味発生）',
-      sub: '中心から花茎が急に伸びる・葉が硬く苦くなる',
-      part: '株の中心・花茎・花穂',
-      keywords: 'とう立ち 抽苔 花芽 花 茎立ち 苦い 苦味 長日 高温 ほうれん草 レタス バジル',
-      relevantFamilies: ['ヒユ科', 'キク科', 'アブラナ科', 'シソ科', 'セリ科'],
-      checks: [
-        '葉菜の中心から太い茎（花茎）が急に上へ伸び、葉が細長く硬くなり苦味・えぐみが増す。',
-        '長日性の作物（ほうれん草・ルッコラ・一部レタス等）はLED照射時間が長すぎると花芽がつきやすい。'
-      ],
-      mechanism: '作物の日長反応（長日性など）や高温ストレス（適温超え）によって、葉を作る栄養生長から種を作る生殖生長へ切り替わる現象です。',
-      actions: (c) => [
-        `${c.name}の日長特性は「${c.photoperiod_type}」、生育適温は ${c.temp_growth_c}℃（高温限界目安 ${c.temp_max_limit_c}℃）。室温・水温（${c.water_temp_c}℃）を下げる。`,
-        `長日性作物の場合、LED照射時間を12〜14時間程度へ短めに管理すると抽苔を遅らせられる。`,
-        `レタス・ほうれん草・小松菜等の葉菜は一度とう立ちすると戻らないため、苦味が強くなる前に早採り収穫する。`,
-        `バジル・シソ・ミント等のハーブ類は、出た花穂をこまめに摘芯（摘み取り）すると脇芽が伸びて長期収穫できる。`
-      ],
-      prevention: '適温管理と、各作物の日長特性（特にほうれん草等の長日性）に合った照射時間設定が有効です。',
-      source: '農林水産省・種苗会社 抽苔生理資料'
-    },
-    {
-      id: 'env_height', cat: 'env', severity: 'warn',
-      title: 'LED接触・葉焼け（ラック高 22cm / 25cm 限界）',
-      sub: '葉先がLEDバーに近づきすぎ・光焼けで白化/褐変',
-      part: '株の上部・LEDに近い葉',
-      keywords: 'LED ライト 高さ 22cm 25cm 接触 当たる 葉焼け 白化 焦げ ラック',
-      relevantFamilies: ['キク科', 'アブラナ科', 'シソ科', 'セリ科', 'ナス科'],
-      checks: [
-        'LEDバーの直下にある上位葉だけが白っぽく抜けたり茶色く焼ける（下葉は無傷）。',
-        '学校のラックは1段目（噴霧式）＝22cm、2〜3段目（NFT）＝25cmが物理上限。'
-      ],
-      mechanism: 'LEDバーに極端に近づくと局所的な強光（光阻害）とLEDの放射熱で葉緑素が破壊され葉焼けを起こします。',
-      actions: (c) => [
-        `LEDバーから最低3〜5cm以上の隙間を保つよう管理する（${c.name}の標準草丈：${c.height_cm_min}〜${c.height_cm_max}cm）。`,
-        `${isPinchableHerb(c) ? 'バジル・シソ・ミント等のシソ科ハーブは、茎先を摘芯（摘み取り）すると高さを抑えながら脇芽で収穫量が増やせる。' : (c.harvest_type === 'かきとり長期収穫' || c.harvest_type === '多回刈り取り' ? '外葉から順次かきとり・刈り取り収穫することで高さを抑えつつ長く収穫できる（葉物は摘芯しない）。' : '草丈がライトに届く前に少し早めに若採り収穫すると、柔らかく美味しい状態で出荷できる（葉物は摘芯しない）。')}`,
-        `次回は草丈20cm以下の品種を1段目（22cm）、やや背のある品種を2〜3段目（25cm）に振り分ける。`
-      ],
-      prevention: '「最適配置」タブの高さ判定を事前に確認してから植え付ける段を選ぶと確実です。',
-      source: '植物工場LED栽培管理基準・学校ラック実測仕様'
-    },
-    {
-      id: 'env_germ', cat: 'env', severity: 'warn',
-      title: '発芽しない・発芽が揃わない（休眠・光特性・酸欠）',
-      sub: '種をまいて数日経っても芽が出ない・まばら',
-      part: '種・スポンジ培地',
-      keywords: '発芽 発芽しない 揃わない 種 休眠 好光性 嫌光性 水没 酸欠 育苗 レタス',
-      relevantFamilies: ['キク科', 'セリ科', 'ヒユ科', 'シソ科', 'アブラナ科'],
-      checks: [
-        'レタス類は25℃以上の高温で「高温休眠」し発芽率が急落する。',
-        '好光性種子（レタス・バジル等）を深く埋めすぎた、または嫌光性種子（ほうれん草・ネギ等）を遮光せず光に当てた。',
-        '種が水に完全水没していると酸素不足で腐って発芽しない。'
-      ],
-      mechanism: '発芽には「適正温度」「水分」「酸素」「種固有の光条件（好光性／嫌光性）」の4条件がすべて揃う必要があります。',
-      actions: (c) => [
-        `${c.name}の発芽適温は ${c.temp_germination_c}℃（発芽目安：${c.days_germination}日）。温度が外れていないか確認する。`,
-        `光特性は「${c.seed_light_type}」：${c.seed_light_type === '好光性' ? 'スポンジの浅い切り込みに置き、発芽時から光が届くようにする。' : c.seed_light_type === '嫌光性' ? '発芽するまでアルミホイルや遮光カバーで暗く覆う。' : '乾燥を防ぎつつ管理する。'}`,
-        `水位はスポンジの底が浸かって全体が湿る程度に留め、種自体は空気に触れて呼吸できる状態にする。`,
-        `古い種（開封後高温保存）は発芽率が落ちるため、種袋の有効期限も確認する。`
-      ],
-      prevention: '夏場のレタスは涼しい場所で発芽させる、1穴播種数（目安：' + '種袋準拠）を守る、水没させないことが鉄則です。',
-      source: '農林水産省・種苗会社公式 発芽生理ガイド'
-    },
-    {
-      id: 'env_hardware', cat: 'env', severity: 'danger',
-      title: '噴霧ノズル詰まり・NFT水切れ／酸素不足',
-      sub: '特定の区画だけ急に萎れる・ポンプ音や流量の異常',
-      part: '噴霧ノズル・ポンプ・配管・NFT液流',
-      keywords: 'ノズル 詰まり 噴霧 水切れ ポンプ 止まった 酸素 エアレーション 萎れ NFT 装置',
-      relevantFamilies: ['キク科', 'アブラナ科', 'ヒユ科', 'セリ科', 'シソ科', 'バラ科', 'ナス科'],
-      checks: [
-        '1段目の噴霧式で一部の列だけ急に萎れる場合、塩類結晶や藻によるノズル詰まり・タイマー異常が最有力。',
-        '2〜3段目のNFTで根が乾く・水が流れていない場合、ポンプ停止・バルブ閉・配管詰まり・タンク減水が原因。'
-      ],
-      mechanism: '噴霧式は根が空中に露出しているため、噴霧が止まると数十分〜数時間で急速に萎れます。NFTも液膜が止まると急激に乾燥・酸欠になります。',
-      actions: (c) => [
-        `噴霧式：蓋を少し開けて全ノズルから均一にミストが出ているか目視確認し、詰まったノズルは外して洗浄（フィルターも清掃）。`,
-        `NFT：奥・手前チャンネルの両方に養液が途切れず流れているか、タンク水位とポンプ電源・バルブ開度を確認。`,
-        `一時的に萎れた株は、送水再開後に直射光（LED）を少し弱めるか薄め養液（EC ${c.ec_seedling_ms} mS/cm）で回復を待つ。`
-      ],
-      prevention: '毎日の登校・実習開始時に「タンク水位・水流音・噴霧ミスト」の30秒点検を習慣化すると事故を防げます。',
-      source: '養液栽培研究会 装置保守管理基準'
-    },
-    {
-      id: 'env_stage_guide', cat: 'env', severity: 'ok',
-      title: 'この野菜の標準管理ガイド（播種〜収穫）',
-      sub: '今のステージでやるべき基本作業と適正数値',
-      part: '全ステージ（播種・育苗・定植・収穫）',
-      keywords: '標準 ガイド 育て方 基本 播種 育苗 定植 収穫 コツ 今やること',
-      relevantFamilies: [],
-      checks: [
-        'トラブルが出る前に、今のステージの標準管理（温度・EC・pH・光量・収穫サイン）を確認するためのガイドです。'
-      ],
-      mechanism: '水耕栽培で安定した品質と収量を得るには、各ステージ（播種→育苗→定植→収穫）ごとの適正値から外さない予防管理が最も確実です。',
-      actions: (c) => [
-        `【播種（発芽 ${c.days_germination}日）】${c.stage_advice.sowing}（適温 ${c.temp_germination_c}℃・${c.seed_light_type}・${c.seeds_per_hole}）`,
-        `【育苗（約${c.days_seedling}日）】${c.stage_advice.seedling}（育苗EC ${c.ec_seedling_ms} mS/cm・定植目安：${c.transplant_timing}）`,
-        `【定植・生育（${c.days_transplant_to_harvest_min}〜${c.days_transplant_to_harvest_max}日）】${c.stage_advice.growing}（生育EC ${c.ec_growth_ms}・pH ${c.ph_range}・水温 ${c.water_temp_c}℃）`,
-        `【収穫】${c.stage_advice.harvest}（収穫サイン：${c.harvest_sign}／1株目安 ${c.harvest_weight_g}g）`
-      ],
-      prevention: '日々のEC・pH・水温を下の「今日の養液チェック」で記録しておくと、異常の兆候にすぐ気づけます。',
-      source: '農林水産省・都道府県農業試験場・種苗会社公式栽培基準'
-    }
-  ];
-
-  function isCaseRelevantToCrop(item, crop) {
-    if (!crop) return false;
-    if (item.id === 'env_stage_guide') return false;
-    if (crop.id === 'tokutei_strawberry' && item.id === 'dis_anthracnose') return true;
-    if (item.id === 'dis_anthracnose' && crop.family !== 'バラ科') return false;
-    if (item.id === 'pest_dbm' && !(crop.family || '').includes('アブラナ科')) return false;
-    if (item.relevantFamilies && item.relevantFamilies.some(f => (crop.family || '').includes(f) || (crop.category || '').includes(f))) {
-      return true;
-    }
-    return false;
-  }
-
-  function populateAdviceSelectors(query = null, preferredId = null) {
-    const all = getAllCrops();
-    document.getElementById('adviceCountBadge').textContent = `実用${all.length}品目対応`;
-
-    const searchInput = document.getElementById('adviceCropSearchInput');
-    const q = query !== null ? query : (searchInput ? searchInput.value : '');
-    document.getElementById('adviceSearchClearBtn')?.classList.toggle('visible', q.trim().length > 0);
-
-    const activeIds = [...new Set(state.batches.map(b => b.cropId))].filter(id => !!getCropById(id));
-    const activeRow = document.getElementById('adviceActiveCropsRow');
-    if (activeRow) {
-      if (activeIds.length) {
-        activeRow.innerHTML = `<span class="muted-text" style="font-size:11px; align-self:center; margin-right:2px;">栽培中から1タップ：</span>` +
-          activeIds.map(id => {
-            const c = getCropById(id);
-            return `<button type="button" class="quick-hit-btn" data-pick-advice-crop="${c.id}">${c.name}</button>`;
-          }).join('');
-      } else {
-        activeRow.innerHTML = '';
-      }
-    }
-
-    const sel = document.getElementById('adviceCropSelect');
-    const prev = preferredId || sel.value;
-    const filtered = all.filter(c => matchesCropSearch(c, q));
-    const filteredActive = activeIds.filter(id => filtered.some(c => c.id === id));
-
-    let html = '';
-    if (filteredActive.length) {
-      html += `<optgroup label="現在学校で栽培中 (${filteredActive.length})">${filteredActive.map(id => {
-        const c = getCropById(id);
-        return `<option value="${c.id}">[栽培中] ${c.name}（${c.family}）</option>`;
-      }).join('')}</optgroup>`;
-    }
-    if (filtered.length) {
-      html += `<optgroup label="検索該当・登録品目 (${filtered.length}種)">${filtered.map(c => `<option value="${c.id}">${c.name}（${c.family}）</option>`).join('')}</optgroup>`;
-    } else {
-      html = `<option value="">一致する野菜が見つかりません</option>`;
-    }
-    sel.innerHTML = html;
-    if (prev && filtered.some(c => c.id === prev)) {
-      sel.value = prev;
-    } else if (filteredActive.length) {
-      sel.value = filteredActive[0];
-    } else if (filtered.length) {
-      sel.value = filtered[0].id;
-    }
-
+  // ---------- Render: NUTRIENT & QUANTITATIVE MANAGEMENT ----------
+  function populateNutrientSelectors() {
     const devSel = document.getElementById('checkDeviceSelect');
-    const prevDev = devSel.value;
-    devSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
-    if (prevDev && getDevices().some(d => d.id === prevDev)) devSel.value = prevDev;
-
+    if (devSel) {
+      const prevDev = devSel.value;
+      devSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
+      if (prevDev && getDevices().some(d => d.id === prevDev)) devSel.value = prevDev;
+    }
     const qDevSel = document.getElementById('quantDeviceSelect');
     if (qDevSel) {
       const prevQ = qDevSel.value;
       qDevSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
       if (prevQ && getDevices().some(d => d.id === prevQ)) qDevSel.value = prevQ;
     }
-
-    renderAdviceCropSummary();
     renderQuantTankSummary();
   }
 
@@ -2704,219 +2128,6 @@
       : `<div class="empty-state">「今回の施肥を記録」を押すと、EC推移と次回予測の履歴がたまり予測精度が上がります。</div>`;
   }
 
-  function renderAdviceCropSummary() {
-    const c = getCropById(document.getElementById('adviceCropSelect')?.value);
-    const bar = document.getElementById('adviceCropSummaryBar');
-    if (!bar) return;
-    if (!c) { bar.innerHTML = ''; return; }
-    bar.innerHTML = `
-      <div><span>科・分類</span><strong>${c.family || '-'}</strong></div>
-      <div><span>生育期EC / pH</span><strong>${c.ec_growth_ms} / ${c.ph_range}</strong></div>
-      <div><span>適温 / 適正水温</span><strong>${c.temp_growth_c}℃ / ${c.water_temp_c}℃</strong></div>
-      <div><span>草丈 / 光量</span><strong>〜${c.height_cm_max}cm / ${c.light_ppfd}</strong></div>
-    `;
-    // Highlight active crop quick chip if selected
-    document.querySelectorAll('[data-pick-advice-crop]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.pickAdviceCrop === c.id);
-    });
-  }
-
-  const ADVICE_ZONES = [
-    { id: 'zone_new_leaf', icon: '🌱', title: '新葉・中心', sub: '枯れ・黄化・縮れ' },
-    { id: 'zone_old_leaf', icon: '🍂', title: '古い葉・下葉', sub: '黄化・フチ焼け・紫' },
-    { id: 'zone_mold_pest', icon: '🔍', title: 'カビ・虫・穴', sub: '白粉・斑点・食害' },
-    { id: 'zone_root_water', icon: '💧', title: '根・株元・水', sub: '根腐れ・悪臭・藻' },
-    { id: 'zone_growth', icon: '📏', title: '育ち方・発芽', sub: '徒長・花芽・基本' }
-  ];
-
-  const SYMPTOM_VISUAL = {
-    def_ca:          { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉の先・フチが茶色く枯れた' },
-    def_fe:          { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉の“筋だけ緑”で間が黄色〜白い' },
-    def_b:           { zone: 'zone_new_leaf',  icon: '🌱', look: '新葉が縮れて奇形・芯の伸びが止まった' },
-    env_height:      { zone: 'zone_new_leaf',  icon: '💡', look: 'LED直下の葉だけ白・茶色に焼けた' },
-    env_bolting:     { zone: 'zone_new_leaf',  icon: '🌼', look: '中心から太い茎・花芽が急に伸びた' },
-    def_n:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉が“丸ごと均一”に黄色くなった' },
-    def_mg:          { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉の“筋だけ緑”で間が黄色い' },
-    def_k:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉の“フチだけ”茶色く焼けた' },
-    def_p:           { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉や茎が暗緑〜紫色っぽい' },
-    ex_b:            { zone: 'zone_old_leaf',  icon: '🍂', look: '下葉のフチが黄色く内側へ巻く' },
-    ex_k:            { zone: 'zone_old_leaf',  icon: '🍂', look: 'チップバーンと下葉黄化が同時に続く' },
-    dis_powdery:     { zone: 'zone_mold_pest', icon: '🍄', look: '葉の“表”に小麦粉みたいな白い粉' },
-    dis_downy:       { zone: 'zone_mold_pest', icon: '🍄', look: '葉表に角ばった黄斑＋葉裏に白いカビ' },
-    dis_botrytis:    { zone: 'zone_mold_pest', icon: '🍄', look: '弱った下葉や傷口に灰色のふわふわカビ' },
-    dis_anthracnose: { zone: 'zone_mold_pest', icon: '🍓', look: 'いちごの葉柄・ランナーに黒いくぼみ斑' },
-    pest_aphid:      { zone: 'zone_mold_pest', icon: '🐛', look: '新芽・葉裏に小さな虫がびっしり・ベタつく' },
-    pest_mite:       { zone: 'zone_mold_pest', icon: '🕷️', look: '葉に白いカスリ斑点・極細のクモの糸' },
-    pest_thrips:     { zone: 'zone_mold_pest', icon: '🐛', look: '葉や花に銀白色のカスリ傷＋黒い微小な糞' },
-    pest_whitefly:   { zone: 'zone_mold_pest', icon: '🦋', look: '葉を揺らすと白い小虫がフワッと飛ぶ' },
-    pest_gnat:       { zone: 'zone_mold_pest', icon: '🪰', look: 'スポンジや穴の周りを黒いコバエが飛ぶ' },
-    pest_leafminer:  { zone: 'zone_mold_pest', icon: '〰️', look: '葉に絵を描いたような白いクネクネ線' },
-    pest_dbm:        { zone: 'zone_mold_pest', icon: '🐛', look: 'アブラナ科の葉に透ける窓・穴あき食害' },
-    dis_pythium:     { zone: 'zone_root_water',icon: '💧', look: '根が茶〜黒くぬめり・日中に株が萎れる' },
-    dis_softrot:     { zone: 'zone_root_water',icon: '💧', look: '株元がドロドロ溶けて強い悪臭がする' },
-    dis_algae:       { zone: 'zone_root_water',icon: '🟢', look: 'スポンジや穴・タンクが緑〜茶色にぬめる' },
-    ex_ec:           { zone: 'zone_root_water',icon: '💧', look: '水はあるのに萎れる・葉が濃緑すぎる' },
-    ph_lock:         { zone: 'zone_root_water',icon: '🧪', look: '肥料はあるのに欠乏症が出る（pH異常）' },
-    env_hardware:    { zone: 'zone_root_water',icon: '⚙️', look: '一部の区画だけ急に萎れる・水や霧が出ない' },
-    env_leggy:       { zone: 'zone_growth',    icon: '📏', look: '茎がひょろひょろ間延びして倒れやすい' },
-    ex_n:            { zone: 'zone_growth',    icon: '📏', look: '葉が暗緑色で柔らかく茂りすぎる' },
-    env_germ:        { zone: 'zone_growth',    icon: '🌰', look: '種をまいたのに発芽しない・揃わない' },
-    env_stage_guide: { zone: 'zone_growth',    icon: '📘', look: 'この野菜の基本の育て方（播種〜収穫）' }
-  };
-
-  function renderSymptomGrid(shouldScrollToAnswer = false) {
-    const c = getCropById(document.getElementById('adviceCropSelect')?.value || BASE_CROPS[0].id);
-    const rawSymQ = (document.getElementById('adviceSymptomSearchInput')?.value || '').trim();
-    document.getElementById('adviceSymptomClearBtn')?.classList.toggle('visible', rawSymQ.length > 0);
-    const tokens = rawSymQ ? rawSymQ.split(/\s+/).map(normalizeJa).filter(Boolean) : [];
-
-    // 5 Big Visual Body-Part Zone Buttons
-    const zoneGridEl = document.getElementById('adviceZoneGrid');
-    if (zoneGridEl) {
-      zoneGridEl.innerHTML = ADVICE_ZONES.map(z => {
-        const active = !tokens.length && adviceCategory === z.id;
-        return `
-          <button type="button" class="zone-btn ${active ? 'active' : ''}" data-advice-cat="${z.id}">
-            <span class="zone-btn-icon">${z.icon}</span>
-            <span class="zone-btn-title">${z.title}</span>
-            <span class="zone-btn-sub">${z.sub}</span>
-          </button>
-        `;
-      }).join('');
-    }
-
-    // Secondary filter chips (priority / all / quick categories)
-    const priorityCount = DIAGNOSIS_CASES.filter(d => isCaseRelevantToCrop(d, c)).length;
-    const catChipsEl = document.getElementById('adviceCategoryChips');
-    if (catChipsEl) {
-      const extraChips = [
-        { id: 'priority', label: `⚠️ ${c ? c.name.slice(0, 8) : 'この野菜'}で要注意 (${priorityCount})` },
-        { id: 'all', label: `すべて一覧 (${DIAGNOSIS_CASES.length})` },
-        { id: 'deficiency', label: '欠乏症(7)' },
-        { id: 'excess', label: '過剰・EC/pH(5)' },
-        { id: 'disease', label: '病害・藻(7)' },
-        { id: 'pest', label: '害虫(7)' }
-      ];
-      catChipsEl.innerHTML = extraChips.map(cat =>
-        `<button type="button" class="filter-chip ${!tokens.length && adviceCategory === cat.id ? 'active' : ''}" data-advice-cat="${cat.id}">${cat.label}</button>`
-      ).join('');
-    }
-
-    let list = DIAGNOSIS_CASES.filter(d => {
-      const vis = SYMPTOM_VISUAL[d.id] || { zone: 'zone_growth', icon: '•', look: d.title };
-      if (tokens.length) {
-        const hay = normalizeJa(`${vis.look} ${d.title} ${d.sub} ${d.part} ${d.keywords} ${d.mechanism} ${d.checks.join(' ')}`);
-        return tokens.every(tok => hay.includes(tok));
-      }
-      if (adviceCategory.startsWith('zone_')) return vis.zone === adviceCategory;
-      if (adviceCategory === 'priority') return isCaseRelevantToCrop(d, c);
-      if (adviceCategory !== 'all') return d.cat === adviceCategory;
-      return true;
-    });
-
-    if (c) {
-      list = [...list].sort((a, b) => (isCaseRelevantToCrop(b, c) ? 1 : 0) - (isCaseRelevantToCrop(a, c) ? 1 : 0));
-    }
-
-    const countBadge = document.getElementById('adviceSymptomCountBadge');
-    if (countBadge) countBadge.textContent = `${list.length}項目表示`;
-
-    if (list.length && !list.some(d => d.id === selectedSymptom)) {
-      selectedSymptom = list[0].id;
-    }
-
-    const grid = document.getElementById('symptomGrid');
-    if (!list.length) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">「${rawSymQ}」に一致する症状が見つかりませんでした。「黄色」「白い」「枯れ」「虫」「根」など短い言葉で試してみてください。</div>`;
-      document.getElementById('adviceOutput').innerHTML = '';
-      return;
-    }
-
-    grid.innerHTML = list.map(d => {
-      const vis = SYMPTOM_VISUAL[d.id] || { icon: '•', look: d.title };
-      const rel = isCaseRelevantToCrop(d, c);
-      return `
-        <button type="button" class="symptom-btn ${selectedSymptom === d.id ? 'active' : ''}" data-symptom="${d.id}">
-          <div class="symptom-btn-meta">
-            <span class="sym-tag ${d.cat}">${CAT_LABELS[d.cat] || ''}</span>
-            ${rel ? `<span class="sym-tag priority">この野菜で要注意</span>` : ''}
-          </div>
-          <span class="symptom-look-title">${vis.icon} ${vis.look}</span>
-          <span class="symptom-diag-sub">診断名：${d.title}</span>
-        </button>
-      `;
-    }).join('');
-
-    renderAdviceCropSummary();
-    renderAdviceOutput();
-    if (shouldScrollToAnswer) {
-      document.getElementById('adviceOutput')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }
-
-  function renderAdviceOutput() {
-    const c = getCropById(document.getElementById('adviceCropSelect')?.value || BASE_CROPS[0].id);
-    const d = DIAGNOSIS_CASES.find(x => x.id === selectedSymptom) || DIAGNOSIS_CASES[0];
-    if (!c || !d) return;
-
-    const rel = isCaseRelevantToCrop(d, c);
-    const sevClass = d.severity === 'danger' ? 'danger' : d.severity === 'warn' ? 'warn' : '';
-    const sevBadge = d.severity === 'danger'
-      ? '<span class="badge badge-danger">早急に対処</span>'
-      : d.severity === 'warn'
-        ? '<span class="badge badge-warn">要確認・調整</span>'
-        : '<span class="badge badge-ok">標準ガイド</span>';
-
-    const steps = typeof d.actions === 'function' ? d.actions(c) : d.actions;
-
-    document.getElementById('adviceOutput').innerHTML = `
-      <div class="advice-diagnosis-card ${sevClass}">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
-          <div>
-            <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:5px;">
-              <span class="badge badge-neutral">${CAT_LABELS[d.cat]}</span>
-              ${sevBadge}
-              ${rel ? `<span class="badge badge-warn">${c.name}（${c.family}）で起こりやすい</span>` : ''}
-            </div>
-            <div style="font-weight:700; font-size:15px; color:var(--ink); line-height:1.35;">
-              ${c.name}：${d.title}
-            </div>
-            <div class="muted-text" style="font-size:11.5px; margin-top:2px;">
-              主な発生部位：<strong>${d.part}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div class="advice-section-box">
-          <div class="advice-section-title">1. 確実な見分け方チェック</div>
-          <ul>${d.checks.map(ch => `<li>${ch}</li>`).join('')}</ul>
-        </div>
-
-        <div class="advice-section-box">
-          <div class="advice-section-title">2. 発生する確実な原因（メカニズム）</div>
-          <div>${d.mechanism}</div>
-        </div>
-
-        <div class="advice-section-box">
-          <div class="advice-section-title accent">3. ${c.name} の今すぐやる対処手順</div>
-          <ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol>
-        </div>
-
-        <div class="advice-section-box">
-          <div class="advice-section-title">4. 再発を防ぐ予防策 ＆ ${c.name}固有メモ</div>
-          <div style="margin-bottom:6px;"><strong>予防：</strong>${d.prevention}</div>
-          <div class="muted-text" style="font-size:12px; border-top:1px solid var(--bg-subtle); padding-top:6px;">
-            <strong>${c.name}のよくある注意点：</strong>${c.common_issues}<br>
-            <strong>栽培のコツ：</strong>${c.cultivation_tips}
-          </div>
-        </div>
-
-        ${d.isPestOrDisease ? `<div class="advice-legal-note">${HYDROPONIC_PESTICIDE_NOTE}</div>` : ''}
-        <div class="advice-source-line">根拠基準：${d.source}</div>
-      </div>
-    `;
-  }
-
   function runNutrientCheck(shouldRecord = false) {
     const devId = document.getElementById('checkDeviceSelect').value;
     const ec = parseFloat(document.getElementById('checkEcInput').value);
@@ -3084,13 +2295,9 @@
         ${canModifyBatch(b) ? `
           <button class="btn btn-primary btn-block" data-harvest-batch="${b.id}">このバッチ全${b.holes.length}株を収穫完了・次サイクルへ</button>
           ${focusHole && b.holes.length > 1 ? `<button class="btn btn-soft btn-block" id="removeSingleHoleBtn">この1穴（${holeCoordLabel(focusHole.row, focusHole.col)}）だけ収穫して空ける</button>` : ''}
-          <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary btn-block" data-consult-crop-modal="${crop.id}">この野菜を相談</button>
-            <button class="btn btn-danger-soft btn-block" data-delete-batch="${b.id}">削除</button>
-          </div>
+          <button class="btn btn-danger-soft btn-block" data-delete-batch="${b.id}">この登録を削除</button>
         ` : `
           <div class="lock-notice">🔒 ${b.grower} さんの栽培データです（収穫完了・削除は本人または管理者のみ操作できます）</div>
-          <button class="btn btn-secondary btn-block" data-consult-crop-modal="${crop.id}">この野菜の相談・管理を見る</button>
         `}
       </div>
     `);
@@ -3706,8 +2913,7 @@ function addEventOnce_(cal, title, dateStr) {
     populateLayoutCropSelect(document.getElementById('cropSearchInput').value);
     renderProposalResult();
     renderSchedule();
-    populateAdviceSelectors();
-    renderSymptomGrid();
+    populateNutrientSelectors();
     renderNutrientLogs();
     renderQuantLogs();
     runQuantitativeCalc(false);
@@ -3764,6 +2970,7 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('addDeviceBtn').addEventListener('click', () => { if (requireAdmin('段・装置の追加')) openDeviceEditorModal(null); });
     document.getElementById('editDeviceBtn').addEventListener('click', () => { if (requireAdmin('装置設定の変更')) openDeviceEditorModal(getDeviceById(state.activeDeviceId)); });
     document.getElementById('addCustomCropBtn').addEventListener('click', openAddCustomCropModal);
+    document.getElementById('addNurseryBtn')?.addEventListener('click', openAddNurseryModal);
 
     document.getElementById('restoreFileInput').addEventListener('change', (e) => {
       const file = e.target.files?.[0];
@@ -3794,21 +3001,6 @@ function addEventOnce_(cal, title, dateStr) {
       showToast('選択中の段を空にしました');
     });
 
-    document.getElementById('adviceCropSearchInput').addEventListener('input', (e) => {
-      populateAdviceSelectors(e.target.value);
-      renderSymptomGrid();
-    });
-    document.getElementById('adviceSearchClearBtn').addEventListener('click', () => {
-      document.getElementById('adviceCropSearchInput').value = '';
-      populateAdviceSelectors('');
-      renderSymptomGrid();
-    });
-    document.getElementById('adviceCropSelect').addEventListener('change', renderSymptomGrid);
-    document.getElementById('adviceSymptomSearchInput').addEventListener('input', renderSymptomGrid);
-    document.getElementById('adviceSymptomClearBtn').addEventListener('click', () => {
-      document.getElementById('adviceSymptomSearchInput').value = '';
-      renderSymptomGrid();
-    });
     document.getElementById('runNutrientCheckBtn').addEventListener('click', () => runNutrientCheck(false));
     document.getElementById('saveNutrientLogBtn').addEventListener('click', () => runNutrientCheck(true));
 
@@ -3931,13 +3123,19 @@ function addEventOnce_(cal, title, dateStr) {
         runOptimalProposal(); return;
       }
 
-      const consultModalCrop = e.target.closest('[data-consult-crop-modal]');
-      if (consultModalCrop) {
-        closeModal(); switchTab('advice');
-        document.getElementById('adviceCropSearchInput').value = '';
-        adviceCategory = 'priority';
-        populateAdviceSelectors('', consultModalCrop.dataset.consultCropModal);
-        renderSymptomGrid(); return;
+      const plantNursery = e.target.closest('[data-plant-nursery]');
+      if (plantNursery) { startTransplantFromNursery(plantNursery.dataset.plantNursery); return; }
+
+      const delNursery = e.target.closest('[data-delete-nursery]');
+      if (delNursery) {
+        const targetN = (state.nurseryBatches || []).find(n => n.id === delNursery.dataset.deleteNursery);
+        if (!targetN) return;
+        const canDel = isAdminUser() || ((profile.name || '').trim() && (profile.name || '').trim() === (targetN.grower || '').trim());
+        if (!canDel) { showToast('他人の育苗データは本人または管理者のみ削除できます'); return; }
+        if (!window.confirm('この育苗箱データを削除しますか？')) return;
+        state.nurseryBatches = (state.nurseryBatches || []).filter(n => n.id !== targetN.id);
+        if (pendingNurseryId === targetN.id) pendingNurseryId = null;
+        saveState(); renderAll(); showToast('育苗データを削除しました'); return;
       }
 
       const openBatchBtn = e.target.closest('[data-open-batch]');
@@ -4002,33 +3200,6 @@ function addEventOnce_(cal, title, dateStr) {
 
       const growerChip = e.target.closest('[data-schedule-grower]');
       if (growerChip) { scheduleGrowerFilter = growerChip.dataset.scheduleGrower; renderSchedule(); return; }
-
-      const symBtn = e.target.closest('[data-symptom]');
-      if (symBtn) { selectedSymptom = symBtn.dataset.symptom; renderSymptomGrid(true); return; }
-
-      const adviceCatBtn = e.target.closest('[data-advice-cat]');
-      if (adviceCatBtn) {
-        document.getElementById('adviceSymptomSearchInput').value = '';
-        adviceCategory = adviceCatBtn.dataset.adviceCat;
-        renderSymptomGrid();
-        return;
-      }
-
-      const adviceKwBtn = e.target.closest('[data-advice-kw]');
-      if (adviceKwBtn) {
-        document.getElementById('adviceSymptomSearchInput').value = adviceKwBtn.dataset.adviceKw;
-        adviceCategory = 'all';
-        renderSymptomGrid();
-        return;
-      }
-
-      const pickAdviceCrop = e.target.closest('[data-pick-advice-crop]');
-      if (pickAdviceCrop) {
-        document.getElementById('adviceCropSearchInput').value = '';
-        populateAdviceSelectors('', pickAdviceCrop.dataset.pickAdviceCrop);
-        renderSymptomGrid();
-        return;
-      }
     });
   }
 
