@@ -830,7 +830,7 @@ body.mobile-frame-mode .crop-grid {
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
   z-index: 50;
 }
@@ -1572,7 +1572,7 @@ body.mobile-frame-mode .advice-summary-strip {
 /* Visual "At-a-Glance" Advice Zone Selector */
 .advice-zone-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
 
@@ -1655,6 +1655,53 @@ body.mobile-frame-mode .symptom-grid.visual-list {
   font-size: 11px;
   opacity: 0.78;
   font-weight: 500;
+}
+
+/* AI Photo Diagnosis */
+.photo-dropzone {
+  border: 1.5px dashed rgba(43, 76, 59, 0.35);
+  border-radius: var(--radius-md);
+  background: rgba(43, 76, 59, 0.03);
+  padding: 16px 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.photo-dropzone:hover {
+  border-color: var(--brand);
+  background: rgba(43, 76, 59, 0.06);
+}
+.photo-preview-wrap {
+  position: relative;
+  margin-top: 10px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #111;
+  max-height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.photo-preview-wrap img {
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  display: block;
+}
+.ai-result-box {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(43, 76, 59, 0.22);
+  background: #F6FBF8;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ai-result-box strong {
+  color: var(--brand);
 }
 
 /* 3D Interactive 3-Tier Rack View */

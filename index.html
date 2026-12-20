@@ -11,7 +11,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=21">
 </head>
 <body>
   <!-- Welcome / Name & School PIN Gate -->
@@ -420,6 +420,12 @@
             <div class="field" id="quantDaysField">
               <label for="quantDaysInput">施肥日数／前回からの日数 (日) ※0日も入力可</label>
               <input class="input" id="quantDaysInput" type="number" step="1" min="0" max="30" value="3">
+              <div style="display:flex; gap:5px; margin-top:4px; flex-wrap:wrap;">
+                <button type="button" class="quick-kw" data-set-quant-days="0">0日</button>
+                <button type="button" class="quick-kw" data-set-quant-days="1">1日</button>
+                <button type="button" class="quick-kw" data-set-quant-days="3">3日</button>
+                <button type="button" class="quick-kw" data-set-quant-days="7">7日</button>
+              </div>
             </div>
             <div class="field">
               <label for="quantTankVolInput">タンクの水量 (L) ※タンクごとに記憶</label>
@@ -527,6 +533,123 @@
           <div class="list-stack" id="nutrientLogList"></div>
         </div>
       </section>
+
+      <!-- ==================== TAB 5: AI PHOTO DIAGNOSIS & SYMPTOM ADVICE ==================== -->
+      <section class="tab-panel" id="tab-diagnose">
+        <div class="section-head">
+          <div>
+            <div class="section-eyebrow">AI VISION &amp; SYMPTOM ADVICE</div>
+            <h1 class="section-title">AI写真診断 ＆ 症状別アドバイス</h1>
+            <p class="section-sub">Gemini写真診断（無料APIキー対応）と、パッと見て選べる確実な症状別対処ガイド</p>
+          </div>
+        </div>
+
+        <!-- Card 1: Gemini AI Photo Diagnosis -->
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">写真のAI診断（Gemini）</h2>
+            <span class="badge badge-info" id="aiKeyStatusBadge">APIキー未設定</span>
+          </div>
+          <p class="muted-text" style="margin:0 0 10px; font-size:12px;">
+            葉や根の写真を撮って送ると、<strong>本校のOATハウスS1号/2号・単肥・農薬マニュアル</strong>と登録作物の基準値をもとにGeminiが原因と対処を診断します。
+          </p>
+
+          <details id="aiKeyConfigDetails" style="margin-bottom:10px; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:8px 10px;">
+            <summary style="font-weight:700; font-size:12px; cursor:pointer; color:var(--brand);">Gemini 無料APIキーの設定（この端末にのみ安全保存）</summary>
+            <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+              <div class="muted-text" style="font-size:11.5px;">
+                Google AI Studio（<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--brand); font-weight:700;">aistudio.google.com/apikey</a>）で無料発行したAPIキーを貼り付けるだけで動きます。※キーはブラウザ内のみに保存され、GitHubや他人の端末には共有されません。
+              </div>
+              <div class="form-grid">
+                <div class="field full">
+                  <label for="geminiApiKeyInput">Gemini APIキー</label>
+                  <input class="input" id="geminiApiKeyInput" type="password" placeholder="AIzaSy...（無料キーを貼り付け）" autocomplete="off">
+                </div>
+                <div class="field full">
+                  <label for="geminiModelSelect">使用モデル</label>
+                  <select class="select" id="geminiModelSelect">
+                    <option value="gemini-2.5-flash" selected>Gemini 2.5 Flash（推奨・高精度＆無料枠対応）</option>
+                    <option value="gemini-2.0-flash">Gemini 2.0 Flash（高速バックアップ）</option>
+                  </select>
+                </div>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-primary btn-sm" id="saveGeminiKeyBtn">APIキーを保存</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="clearGeminiKeyBtn">キーを削除</button>
+              </div>
+            </div>
+          </details>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="aiCropSelect">診断する作物</label>
+              <select class="select" id="aiCropSelect"></select>
+            </div>
+            <div class="field">
+              <label for="aiTankSelect">対象タンク（最新EC/pHを自動添付）</label>
+              <select class="select" id="aiTankSelect"></select>
+            </div>
+            <div class="field full">
+              <label>葉・株元・根の写真（カメラ撮影 または アルバムから選択）</label>
+              <div class="photo-dropzone" id="aiPhotoDropzone">
+                <div style="font-weight:700; font-size:13px; color:var(--brand);">タップして写真を撮る ／ 写真を選ぶ</div>
+                <div class="muted-text" style="font-size:11.5px; margin-top:3px;">葉の表・裏、変色部分、根の色がはっきり写ると精度が上がります（自動で軽量化）</div>
+              </div>
+              <input type="file" id="aiPhotoInput" accept="image/*" style="display:none;">
+              <div class="photo-preview-wrap" id="aiPhotoPreviewWrap" style="display:none;">
+                <img id="aiPhotoPreviewImg" alt="診断対象の写真">
+              </div>
+              <div id="aiPhotoActions" style="display:none; margin-top:6px; gap:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="aiChangePhotoBtn">別の写真に変える</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="aiClearPhotoBtn">写真を外す</button>
+              </div>
+            </div>
+            <div class="field full">
+              <label for="aiMemoInput">気になる症状・状況メモ（任意／写真なし相談もOK）</label>
+              <input class="input" id="aiMemoInput" type="text" placeholder="例：新葉のフチが茶色い、葉裏に小さい虫がいる、水温が25℃あった など">
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-block" style="margin-top:12px;" id="runAiDiagnosisBtn">Gemini AI で診断する</button>
+          <div id="aiDiagnosisOutput"></div>
+        </div>
+
+        <!-- Card 2: Instant Visual Symptom Advice (Offline, Verified Agronomy + School Manual) -->
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">パッと見・症状別アドバイス（オフライン即診断）</h2>
+            <span class="badge badge-ok">農試・本校基準</span>
+          </div>
+          <p class="muted-text" style="margin:0 0 10px; font-size:12px;">
+            APIキー不要ですぐ使えます。作物を選んで、当てはまりそうな症状をタップすると<strong>確実な原因・確認手順・本校資材（単肥/農薬）での対処</strong>を表示します。
+          </p>
+
+          <div class="form-grid" style="margin-bottom:10px;">
+            <div class="field full">
+              <label for="adviceCropSearchInput">作物を検索（ひらがな・カタカナ・漢字OK）</label>
+              <input class="input" id="adviceCropSearchInput" type="text" placeholder="例：こまつな、青梗菜、スターファイター、フリル、水菜…">
+            </div>
+            <div class="field full">
+              <label for="adviceCropSelect">相談したい作物</label>
+              <select class="select" id="adviceCropSelect"></select>
+            </div>
+          </div>
+
+          <div id="adviceCropQuickInfo" class="advice-summary-strip" style="margin-bottom:10px;"></div>
+
+          <div class="chip-scroll" id="symptomCategoryChips" style="margin-bottom:8px;">
+            <button type="button" class="chip active" data-sym-cat="all">すべて</button>
+            <button type="button" class="chip" data-sym-cat="deficiency">欠乏症</button>
+            <button type="button" class="chip" data-sym-cat="excess">過剰・濃度障害</button>
+            <button type="button" class="chip" data-sym-cat="disease">病害</button>
+            <button type="button" class="chip" data-sym-cat="pest">害虫</button>
+            <button type="button" class="chip" data-sym-cat="env">環境・根の異常</button>
+          </div>
+
+          <div class="symptom-grid visual-list" id="symptomGrid"></div>
+          <div id="symptomAdviceOutput"></div>
+        </div>
+      </section>
     </main>
 
     <!-- Bottom Navigation -->
@@ -546,6 +669,10 @@
       <button class="nav-btn" data-tab="advice">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
         <span>養液・施肥</span>
+      </button>
+      <button class="nav-btn" data-tab="diagnose">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span>AI診断・相談</span>
       </button>
     </nav>
   </div>
@@ -568,9 +695,9 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="./config.js"></script>
-  <script src="./data-bundle.js"></script>
-  <script src="./firebase-sync.js"></script>
-  <script src="./app.js"></script>
+  <script src="./config.js?v=21"></script>
+  <script src="./data-bundle.js?v=21"></script>
+  <script src="./firebase-sync.js?v=21"></script>
+  <script src="./app.js?v=21"></script>
 </body>
 </html>
