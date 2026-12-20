@@ -2168,6 +2168,7 @@
       const prevQ = qDevSel.value;
       qDevSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
       if (prevQ && getDevices().some(d => d.id === prevQ)) qDevSel.value = prevQ;
+      syncQuantTankVolInput(qDevSel.value);
     }
     renderQuantTankSummary();
   }
@@ -2249,6 +2250,38 @@
     return state.batches.filter(b => sameTankIds.includes(b.deviceId));
   }
 
+  // School manual verified EC calibration: 122.5 mgN/L = EC 1200 (1.2 mS/cm) -> 102.083 mgN per (mS/cm * L)
+  const N_MG_PER_MS_PER_L = 122.5 / 1.2;
+
+  function getSavedTankVolume(tankId) {
+    state.tankVolumes = state.tankVolumes || {};
+    const v = parseFloat(state.tankVolumes[tankId]);
+    return Number.isFinite(v) && v >= 1 ? v : 20;
+  }
+
+  function syncQuantTankVolInput(devId) {
+    const dev = getDeviceById(devId);
+    const volEl = document.getElementById('quantTankVolInput');
+    if (volEl && dev) volEl.value = getSavedTankVolume(dev.tank_id);
+  }
+
+  function getTankEcTargets(batches) {
+    let optEcMinSum = 0, optEcMaxSum = 0, weightCnt = 0;
+    for (const b of batches) {
+      const c = getCropById(b.cropId);
+      if (!c) continue;
+      const [eMin, eMax] = parseRange(c.ec_growth_ms);
+      optEcMinSum += eMin * b.holes.length;
+      optEcMaxSum += eMax * b.holes.length;
+      weightCnt += b.holes.length;
+    }
+    const optEcMin = weightCnt > 0 ? (optEcMinSum / weightCnt) : 1.0;
+    const optEcMax = weightCnt > 0 ? (optEcMaxSum / weightCnt) : 1.5;
+    const targetEc = Math.round(((optEcMin + optEcMax) / 2) * 20) / 20;
+    const lowerTriggerEc = Math.max(0.6, Math.min(Math.round(optEcMin * 20) / 20, Math.round((targetEc - 0.2) * 20) / 20));
+    return { optEcMin, optEcMax, targetEc, lowerTriggerEc };
+  }
+
   function renderQuantTankSummary() {
     const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
     const summaryEl = document.getElementById('quantTankSummary');
@@ -2264,12 +2297,13 @@
       const el = Math.max(0, diffDays(b.transplantDate, today));
       dailyN += b.holes.length * estimateDailyNPerPlant(c, el / span);
     }
+    const ecTargets = getTankEcTargets(batches);
     const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
     summaryEl.innerHTML = `
       <div><span>対象系統</span><strong>${dev.tank_name}</strong></div>
       <div><span>稼働株数</span><strong>${totalPlants}株（${batches.length}バッチ）</strong></div>
-      <div><span>推定日別N要求</span><strong>${Math.round(dailyN)} mgN/日</strong></div>
-      <div><span>前回記録EC</span><strong>${prevLog ? `${prevLog.ecNow} (${formatJP(prevLog.date)})` : '未記録'}</strong></div>
+      <div><span>適正EC目標</span><strong>EC ${Math.round(ecTargets.targetEc * 1000)}（${Math.round(ecTargets.optEcMin * 1000)}〜${Math.round(ecTargets.optEcMax * 1000)}）</strong></div>
+      <div><span>前回記録</span><strong>${prevLog ? `EC ${Math.round(prevLog.ecNow * 1000)} (${formatJP(prevLog.date)})` : '未記録'}</strong></div>
     `;
   }
 
@@ -2280,111 +2314,138 @@
     const preset = FERT_PRESETS[presetKey] || FERT_PRESETS.school_s1_2;
     const customN = parseFloat(document.getElementById('quantCustomNInput')?.value) || 24.5;
 
-    const elapsedDays = Math.max(1, parseInt(document.getElementById('quantDaysInput')?.value, 10) || 3);
+    const tankVolL = Math.max(1, parseFloat(document.getElementById('quantTankVolInput')?.value) || getSavedTankVolume(dev.tank_id));
+    state.tankVolumes = state.tankVolumes || {};
+    state.tankVolumes[dev.tank_id] = tankVolL;
+
     const waterL = Math.max(0, parseFloat(document.getElementById('quantWaterLInput')?.value) || 0);
     const ecNow = normalizeEcMs(document.getElementById('quantEcNowInput')?.value);
-    const nextDays = Math.max(1, parseInt(document.getElementById('quantNextDaysInput')?.value, 10) || 3);
 
     const batches = getTankBatchesForQuant(devId);
     const totalPlants = batches.reduce((s, b) => s + b.holes.length, 0);
     const today = todayISO();
 
-    // Base daily N demand today & predicted daily N demand at next fertilization (+nextDays)
-    let dailyNNow = 0;
-    let dailyNNext = 0;
-    let optEcMinSum = 0, optEcMaxSum = 0, weightCnt = 0;
-    if (batches.length > 0) {
+    const { optEcMin, optEcMax, targetEc, lowerTriggerEc } = getTankEcTargets(batches);
+
+    // Daily total N demand of plants currently in this tank (fallback: 10 standard lettuces if empty)
+    const calcDailyNAtOffset = (dayOffset) => {
+      if (batches.length === 0) return 10 * 18;
+      let sum = 0;
       for (const b of batches) {
         const c = getCropById(b.cropId);
         if (!c) continue;
         const span = Math.max(1, diffDays(b.transplantDate, b.harvestDate));
-        const elNow = Math.max(0, diffDays(b.transplantDate, today));
-        const elNext = Math.max(0, elNow + nextDays);
-        dailyNNow += b.holes.length * estimateDailyNPerPlant(c, elNow / span);
-        dailyNNext += b.holes.length * estimateDailyNPerPlant(c, elNext / span);
-        const [eMin, eMax] = parseRange(c.ec_growth_ms);
-        optEcMinSum += eMin * b.holes.length;
-        optEcMaxSum += eMax * b.holes.length;
-        weightCnt += b.holes.length;
+        const el = Math.max(0, diffDays(b.transplantDate, today) + dayOffset);
+        sum += b.holes.length * estimateDailyNPerPlant(c, el / span);
       }
-    } else {
-      // Fallback simulation for 10 standard leaf-lettuce plants if tank is empty
-      dailyNNow = 10 * 18;
-      dailyNNext = 10 * 22;
-      optEcMinSum = 1.2; optEcMaxSum = 1.8; weightCnt = 1;
-    }
+      return Math.max(1, sum);
+    };
 
-    const optEcMin = optEcMinSum / Math.max(1, weightCnt);
-    const optEcMax = optEcMaxSum / Math.max(1, weightCnt);
+    const dailyNNow = calcDailyNAtOffset(0);
+    const dailyEcDropMs = dailyNNow / (tankVolL * N_MG_PER_MS_PER_L);
 
-    // Compare against previous quantitative log for EC trend feedback (ノコギリ歯推移チェック)
+    // Auto-calculate elapsed days from previous record for this tank
     const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
-    let ecFactor = 1.0;
-    let ecTrendLabel = '標準（初回基準）';
-    let ecTrendBadge = 'badge-ok';
-    let ecAdvice = '初回計測のため、株数と生育ステージに基づく標準必要窒素量から算出しました。記録を続けると次回からEC推移で自動補正されます。';
+    const autoElapsedDays = prevLog ? Math.max(1, diffDays(prevLog.date, today)) : null;
 
-    if (ecNow > optEcMax + 0.3 || (prevLog && ecNow - prevLog.ecNow >= 0.25)) {
-      ecFactor = 0.80;
-      ecTrendLabel = 'EC上昇（養分余剰気味 → -20%補正）';
-      ecTrendBadge = 'badge-warn';
-      ecAdvice = prevLog
-        ? `前回EC ${prevLog.ecNow} → 今回 ${ecNow}（+${(ecNow - prevLog.ecNow).toFixed(2)}）と上昇。作物の吸収より施肥がやや多いため、今回・次回は20%控えめに補正しました。`
-        : `現在EC ${ecNow} が適正上限（${optEcMax.toFixed(1)}）より高めのため、塩類蓄積を防ぐ目的で20%控えめに補正しました。`;
-    } else if (ecNow < optEcMin - 0.25 || (prevLog && prevLog.ecNow - ecNow >= 0.25)) {
-      ecFactor = 1.15;
-      ecTrendLabel = 'EC低下（吸収旺盛 → +15%増量補正）';
-      ecTrendBadge = 'badge-info';
-      ecAdvice = prevLog
-        ? `前回EC ${prevLog.ecNow} → 今回 ${ecNow}（-${(prevLog.ecNow - ecNow).toFixed(2)}）と低下。作物の吸肥が非常に活発なため、欠乏を防ぐ目的で+15%増量補正しました。`
-        : `現在EC ${ecNow} が適正下限（${optEcMin.toFixed(1)}）より低めのため、+15%増量補正しました。`;
-    } else if (prevLog) {
-      ecFactor = 1.0;
-      ecTrendLabel = '適正なノコギリ歯推移（吸収＝供給）';
-      ecTrendBadge = 'badge-ok';
-      ecAdvice = `前回EC ${prevLog.ecNow} → 今回 ${ecNow} で安定推移しています。株の吸収量と施肥量がよく噛み合っています。`;
+    // 1. Immediate top-up calculation ("減ったら追加する" mode)
+    let nowN_mg = 0;
+    let nowActionTitle = '';
+    let nowActionSub = '';
+    let statusBadge = 'badge-ok';
+    let statusLabel = '適正範囲内';
+    let boxClass = '';
+    let diluteWaterL = 0;
+
+    if (ecNow < targetEc - 0.03) {
+      const deltaEc = targetEc - ecNow;
+      nowN_mg = Math.round(deltaEc * tankVolL * N_MG_PER_MS_PER_L);
+      const nowDose = calcDoseFromN(nowN_mg, preset, customN);
+      nowActionTitle = nowDose.primaryText;
+      nowActionSub = `EC ${Math.round(ecNow * 1000)} → 目標 ${Math.round(targetEc * 1000)} へ戻す量（約 ${nowN_mg.toLocaleString()} mgN）`;
+      statusBadge = ecNow < lowerTriggerEc ? 'badge-warn' : 'badge-info';
+      statusLabel = ecNow < lowerTriggerEc ? 'EC低下（追肥タイミング）' : 'やや低下（目標へ微調整）';
+    } else if (ecNow > optEcMax + 0.05) {
+      nowN_mg = 0;
+      diluteWaterL = Math.round(((ecNow / targetEc) - 1) * tankVolL * 10) / 10;
+      nowActionTitle = `肥料不要（真水 約${diluteWaterL}L で薄める）`;
+      nowActionSub = `現在 EC ${Math.round(ecNow * 1000)} が上限（${Math.round(optEcMax * 1000)}）超過`;
+      statusBadge = 'badge-warn';
+      statusLabel = 'EC高め（真水で希釈）';
+      boxClass = 'warn';
+    } else {
+      nowN_mg = 0;
+      nowActionTitle = '今は追加不要（適正EC）';
+      nowActionSub = `適正範囲（EC ${Math.round(optEcMin * 1000)}〜${Math.round(optEcMax * 1000)}）をキープ中`;
+      statusBadge = 'badge-ok';
+      statusLabel = '良好（追加不要）';
     }
 
-    // Current recommended dose (for elapsedDays of consumption) & Next predicted dose (for nextDays)
-    const nowN_mg = Math.round(dailyNNow * elapsedDays * ecFactor);
-    const nowDose = calcDoseFromN(nowN_mg, preset, customN);
+    const nowDoseObj = nowN_mg > 0
+      ? calcDoseFromN(nowN_mg, preset, customN)
+      : { primaryText: nowActionTitle, shortText: ecNow > optEcMax + 0.05 ? `真水+${diluteWaterL}L` : '追加なし' };
 
-    const nextN_mg = Math.round(dailyNNext * nextDays * ecFactor);
+    // 2. Auto-predict WHEN EC will drop to lowerTriggerEc next & HOW MUCH will be needed then
+    const postAdjustEc = (ecNow < targetEc - 0.03) ? targetEc : Math.min(ecNow, optEcMax);
+    const dropBufferEc = Math.max(0.2, postAdjustEc - lowerTriggerEc);
+    const bufferN_mg = dropBufferEc * tankVolL * N_MG_PER_MS_PER_L;
+
+    let cumN = 0;
+    let estDaysUntilNext = 14;
+    let over14 = true;
+    for (let d = 1; d <= 14; d++) {
+      cumN += calcDailyNAtOffset(d);
+      if (cumN >= bufferN_mg) {
+        estDaysUntilNext = d;
+        over14 = false;
+        break;
+      }
+    }
+
+    const nextDate = addDays(today, estDaysUntilNext);
+    // Amount needed when it drops back to lowerTriggerEc (restoring lowerTriggerEc -> targetEc, or cumulative uptake if larger)
+    const restoreNextN_mg = Math.round(Math.max(0.2, targetEc - lowerTriggerEc) * tankVolL * N_MG_PER_MS_PER_L);
+    const nextN_mg = over14 ? Math.round(cumN) : Math.max(restoreNextN_mg, Math.round(cumN));
     const nextDose = calcDoseFromN(nextN_mg, preset, customN);
-    const nextDate = addDays(today, nextDays);
 
-    const waterPerPlantDayMl = totalPlants > 0 && waterL > 0
-      ? Math.round((waterL * 1000) / (totalPlants * elapsedDays))
+    const waterPerPlantDayMl = (totalPlants > 0 && waterL > 0 && autoElapsedDays)
+      ? Math.round((waterL * 1000) / (totalPlants * autoElapsedDays))
       : null;
 
-    const powderHtml = (preset.g1Per1000mgN && preset.g2Per1000mgN)
+    const powderHtml = (nowN_mg > 0 && preset.g1Per1000mgN && preset.g2Per1000mgN)
       ? `（粉体換算：${preset.isSchool2to1 ? 'S1号' : '1号'} <strong>${((nowN_mg / 1000) * preset.g1Per1000mgN).toFixed(1)}g</strong> ＋ 2号 <strong>${((nowN_mg / 1000) * preset.g2Per1000mgN).toFixed(1)}g</strong>）`
       : '';
+
+    const prevTrendText = prevLog
+      ? `前回（${formatJP(prevLog.date)}・${autoElapsedDays}日前）：EC ${Math.round(prevLog.ecNow * 1000)} → 今回：EC ${Math.round(ecNow * 1000)}`
+      : `初回チェック（記録を続けると前回からの経過日数やEC変化を自動追跡します）`;
 
     const outEl = document.getElementById('quantResultOutput');
     if (outEl) {
       outEl.innerHTML = `
-        <div class="proposal-box ${ecFactor < 1 ? 'warn' : ''}">
+        <div class="proposal-box ${boxClass}">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
-            <strong style="font-size:13.5px;">${dev.tank_name} の量的管理 診断＆次回予測</strong>
-            <span class="badge ${ecTrendBadge}">${ecTrendLabel}</span>
+            <strong style="font-size:13.5px;">${dev.tank_name}（水量 ${tankVolL}L）の施肥ガイド</strong>
+            <span class="badge ${statusBadge}">${statusLabel}</span>
           </div>
           ${totalPlants === 0 ? `<div class="muted-text" style="font-size:11.5px; margin-bottom:6px;">※この系統に現在登録株がないため、標準レタス10株を仮定した参考値です。</div>` : ''}
           <div class="quant-grid">
             <div class="quant-kpi">
-              <span>今回（${elapsedDays}日分）の投入量</span>
-              <strong style="font-size:15px;">${nowDose.primaryText}</strong>
-              <small>必要窒素量：約 ${nowN_mg.toLocaleString()} mgN${preset.isSchool2to1 ? '（比率2:1）' : ''}</small>
+              <span>今すぐ足す量（今回）</span>
+              <strong style="font-size:15px;">${nowActionTitle}</strong>
+              <small>${nowActionSub}</small>
             </div>
             <div class="quant-kpi">
-              <span>次回予測（${formatJP(nextDate)}・${nextDays}日後）</span>
-              <strong style="font-size:15px; color:#2B6380;">${nextDose.primaryText}</strong>
-              <small>予測窒素量：約 ${nextN_mg.toLocaleString()} mgN</small>
+              <span>次に減りそうな時期（自動予測）</span>
+              <strong style="font-size:15px; color:#2B6380;">${over14 ? '約14日以上先' : `約${estDaysUntilNext}日後（${formatJP(nextDate)}ごろ）`}</strong>
+              <small>次回予測：<strong>${nextDose.primaryText}</strong>（EC ${Math.round(lowerTriggerEc * 1000)}→${Math.round(targetEc * 1000)}）</small>
             </div>
           </div>
           <div style="font-size:12px; display:flex; flex-direction:column; gap:5px;">
-            <div><strong>現在EC：</strong>${formatEcBoth(ecNow)} ／ <strong>推移判定：</strong>${ecAdvice}</div>
-            ${waterPerPlantDayMl !== null ? `<div><strong>実測吸水量：</strong>1株あたり <strong>約 ${waterPerPlantDayMl} mL/日</strong>（合計 ${waterL}L ÷ ${totalPlants}株 ÷ ${elapsedDays}日）— 水が減った分はまず真水で補水してから上記原液を投入してください。</div>` : `<div><strong>手順：</strong>減った分の真水をタンクへ補充してから、算出した原液（${nowDose.primaryText}）を少しずつ投入してください。</div>`}
+            <div><strong>今の消費ペース：</strong>1日あたり約 <strong>${Math.round(dailyNNow)} mgN</strong>（タンク全体で <strong>EC 約 ${Math.round(dailyEcDropMs * 1000)} /日</strong> 低下する見込み）</div>
+            <div><strong>推移：</strong>${prevTrendText}</div>
+            ${waterPerPlantDayMl !== null ? `<div><strong>実測吸水量：</strong>1株あたり <strong>約 ${waterPerPlantDayMl} mL/日</strong>（補充 ${waterL}L ÷ ${totalPlants}株 ÷ ${autoElapsedDays}日）</div>` : ''}
+            <div><strong>手順：</strong>減った分の真水をタンクへ補充してよく混ぜてから、上記原液を少しずつ投入してください。</div>
             ${powderHtml ? `<div class="muted-text" style="font-size:11.5px;">${powderHtml}</div>` : ''}
           </div>
         </div>
@@ -2399,24 +2460,26 @@
         deviceId: dev.id,
         tankId: dev.tank_id,
         tankName: dev.tank_name,
+        tankVolL,
         plants: totalPlants,
-        elapsedDays,
+        elapsedDays: autoElapsedDays || 1,
         waterL,
         ecNow,
         fertLabel: preset.label,
         nowN_mg,
-        nowMl: nowDose.shortText,
+        nowMl: nowDoseObj.shortText,
         nextDate,
+        estDaysUntilNext,
         nextN_mg,
         nextMl: nextDose.shortText,
-        trend: ecTrendLabel,
+        trend: statusLabel,
         by: profile.name || '担当者'
       });
       state.quantLogs = state.quantLogs.slice(0, 60);
       saveState();
       renderQuantTankSummary();
       renderQuantLogs();
-      showToast(`${dev.tank_name} の量的管理施肥と次回予測（${formatJP(nextDate)}）を記録しました`);
+      showToast(`${dev.tank_name} の施肥を記録しました（次回目安：約${estDaysUntilNext}日後・${formatJP(nextDate)}ごろ）`);
     }
   }
 
@@ -2471,9 +2534,9 @@
       ? logs.slice(0, 10).map(l => `
           <div class="row-card">
             <div>
-              <div style="font-weight:700; font-size:13px;">${l.tankName}（${l.plants}株）— 投入 ${l.nowMl}（${l.nowN_mg}mgN）</div>
+              <div style="font-weight:700; font-size:13px;">${l.tankName}${l.tankVolL ? `(${l.tankVolL}L)` : ''}・${l.plants}株 — ${l.nowMl}${l.nowN_mg > 0 ? `（${l.nowN_mg}mgN）` : ''}</div>
               <div class="muted-text" style="font-size:11.5px;">
-                EC <strong>${formatEcBoth(l.ecNow)}</strong> ・ 吸水 <strong>${l.waterL}L</strong>/${l.elapsedDays}日 → 次回予測 <strong>${formatJP(l.nextDate)}：${l.nextMl}</strong>
+                EC <strong>${formatEcBoth(l.ecNow)}</strong>${l.waterL > 0 ? ` ・ 補水 <strong>${l.waterL}L</strong>` : ''} → 次回目安 <strong>${formatJP(l.nextDate)}ごろ（${l.nextMl}）</strong>
               </div>
               <div class="muted-text" style="font-size:11px;">${formatFullJP(l.date)} ・ ${l.trend} ・ 記録：${l.by}</div>
             </div>
@@ -3363,7 +3426,8 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('saveNutrientLogBtn').addEventListener('click', () => runNutrientCheck(true));
 
     // Quantitative Management listeners
-    document.getElementById('quantDeviceSelect')?.addEventListener('change', () => {
+    document.getElementById('quantDeviceSelect')?.addEventListener('change', (e) => {
+      syncQuantTankVolInput(e.target.value);
       renderQuantTankSummary();
       runQuantitativeCalc(false);
     });
@@ -3372,6 +3436,16 @@ function addEventOnce_(cal, title, dateStr) {
       if (f) f.style.display = e.target.value === 'custom' ? 'flex' : 'none';
       runQuantitativeCalc(false);
     });
+    document.getElementById('quantTankVolInput')?.addEventListener('change', () => {
+      const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
+      const dev = getDeviceById(devId);
+      const v = Math.max(1, parseFloat(document.getElementById('quantTankVolInput')?.value) || 20);
+      state.tankVolumes = state.tankVolumes || {};
+      state.tankVolumes[dev.tank_id] = v;
+      saveState(true);
+      runQuantitativeCalc(false);
+    });
+    document.getElementById('quantEcNowInput')?.addEventListener('input', () => runQuantitativeCalc(false));
     document.getElementById('calcQuantBtn')?.addEventListener('click', () => runQuantitativeCalc(false));
     document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc(true));
     document.getElementById('schoolWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
