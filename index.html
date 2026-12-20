@@ -418,8 +418,8 @@
               <input class="input" id="quantCustomNInput" type="number" step="1" min="1" value="24.5">
             </div>
             <div class="field" id="quantDaysField">
-              <label for="quantDaysInput">前回施肥からの日数 (日) ※記録から自動</label>
-              <input class="input" id="quantDaysInput" type="number" step="1" min="1" max="30" value="3">
+              <label for="quantDaysInput">前回施肥からの日数 (日) ※0入力可・記録から自動</label>
+              <input class="input" id="quantDaysInput" type="number" step="1" min="0" max="30" value="3">
             </div>
             <div class="field">
               <label for="quantTankVolInput">タンクの水量 (L) ※タンクごとに記憶</label>
@@ -430,14 +430,15 @@
               <input class="input" id="quantEcNowInput" type="number" step="any" min="0" value="1000">
             </div>
             <div class="field">
-              <label for="quantWaterLInput">今回足した真水 (L) ※任意</label>
-              <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="3.0">
+              <label for="quantWaterLInput">今回足した真水 (L) ※未補水なら0</label>
+              <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="0">
             </div>
           </div>
 
-          <div style="display:flex; gap:8px; margin-top:12px;">
-            <button class="btn btn-secondary btn-block" id="calcQuantBtn">施肥量と次回時期を予測</button>
-            <button class="btn btn-primary btn-block" id="saveQuantLogBtn">今回の施肥を記録</button>
+          <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+            <button class="btn btn-secondary" style="flex:1 1 130px;" id="calcQuantBtn">施肥量と次回を予測</button>
+            <button class="btn btn-primary" style="flex:1 1 140px;" id="saveQuantLogBtn">今回の施肥を記録</button>
+            <button class="btn btn-soft" style="flex:1 1 140px;" id="saveQuantZeroBtn">肥料なし（0）で記録</button>
           </div>
           <div id="quantResultOutput"></div>
 

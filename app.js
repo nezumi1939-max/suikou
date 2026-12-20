@@ -2271,9 +2271,9 @@
     if (volEl && dev) volEl.value = getSavedTankVolume(dev.tank_id);
     const daysEl = document.getElementById('quantDaysInput');
     if (daysEl && dev) {
-      const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
-      if (prevLog) {
-        daysEl.value = Math.max(1, diffDays(prevLog.date, todayISO()));
+      const prevFertLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id && (l.nowN_mg || 0) > 0);
+      if (prevFertLog) {
+        daysEl.value = Math.max(0, diffDays(prevFertLog.date, todayISO()));
       }
     }
   }
@@ -2350,7 +2350,9 @@
     `;
   }
 
-  function runQuantitativeCalc(shouldRecord = false) {
+  function runQuantitativeCalc(recordMode = false) {
+    const shouldRecord = recordMode === true || recordMode === 'normal' || recordMode === 'zero';
+    const isZeroRecord = recordMode === 'zero';
     const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
     const dev = getDeviceById(devId);
     const method = document.getElementById('quantMethodSelect')?.value || 'quantitative';
@@ -2367,8 +2369,10 @@
     state.tankVolumes = state.tankVolumes || {};
     state.tankVolumes[dev.tank_id] = tankVolL;
 
-    const elapsedDays = Math.max(1, parseInt(document.getElementById('quantDaysInput')?.value, 10) || 3);
-    const waterL = Math.max(0, parseFloat(document.getElementById('quantWaterLInput')?.value) || 0);
+    const rawDays = parseInt(document.getElementById('quantDaysInput')?.value, 10);
+    const elapsedDays = Number.isFinite(rawDays) && rawDays >= 0 ? rawDays : 3;
+    const rawWater = parseFloat(document.getElementById('quantWaterLInput')?.value);
+    const waterL = Number.isFinite(rawWater) && rawWater >= 0 ? rawWater : 0;
     const ecNow = normalizeEcMs(document.getElementById('quantEcNowInput')?.value);
 
     const batches = getTankBatchesForQuant(devId);
@@ -2426,11 +2430,17 @@
         statusBadge = 'badge-ok';
       }
       nowN_mg = Math.round(dailyNNow * elapsedDays * ecFactor);
-      const qDose = calcDoseFromN(nowN_mg, preset, customN);
-      nowActionTitle = qDose.primaryText;
-      nowActionSub = `${elapsedDays}日分の株吸収量（約 ${nowN_mg.toLocaleString()} mgN${ecFactor !== 1 ? `・EC補正${ecFactor < 1 ? '-20%' : '+15%'}` : ''}）`;
-      const estEcRise = Math.round((nowN_mg / (tankVolL * N_MG_PER_MS_PER_L)) * 1000);
-      methodNote = `<strong>量的管理の考え方：</strong>ECを一定に固定せず、株が${elapsedDays}日間で食べた窒素量（約${nowN_mg}mgN）をそのまま補給します（投入後の予測EC：約 ${Math.round(ecNow * 1000) + estEcRise}）。`;
+      if (nowN_mg === 0) {
+        nowActionTitle = preset.isSchool2to1 ? 'S1号 0mL ＋ 2号 0mL（追加なし）' : '0 mL（追加なし）';
+        nowActionSub = '0日分（肥料追加 0・点検／補水のみ）';
+        methodNote = `<strong>量的管理の考え方：</strong>今回は肥料を追加しない「0」の状態です（ECと真水補充のみの記録にも対応）。`;
+      } else {
+        const qDose = calcDoseFromN(nowN_mg, preset, customN);
+        nowActionTitle = qDose.primaryText;
+        nowActionSub = `${elapsedDays}日分の株吸収量（約 ${nowN_mg.toLocaleString()} mgN${ecFactor !== 1 ? `・EC補正${ecFactor < 1 ? '-20%' : '+15%'}` : ''}）`;
+        const estEcRise = Math.round((nowN_mg / (tankVolL * N_MG_PER_MS_PER_L)) * 1000);
+        methodNote = `<strong>量的管理の考え方：</strong>ECを一定に固定せず、株が${elapsedDays}日間で食べた窒素量（約${nowN_mg}mgN）をそのまま補給します（投入後の予測EC：約 ${Math.round(ecNow * 1000) + estEcRise}）。`;
+      }
     } else {
       // CONCENTRATION MANAGEMENT: Top up tank from ecNow -> targetEc
       if (ecNow < targetEc - 0.03) {
@@ -2461,7 +2471,7 @@
 
     const nowDoseObj = nowN_mg > 0
       ? calcDoseFromN(nowN_mg, preset, customN)
-      : { primaryText: nowActionTitle, shortText: ecNow > optEcMax + 0.05 ? `真水+${diluteWaterL}L` : '追加なし', s1Ml: 0, n2Ml: 0 };
+      : { primaryText: nowActionTitle, shortText: ecNow > optEcMax + 0.05 ? `0（真水+${diluteWaterL}L）` : '0（追加なし）', s1Ml: 0, n2Ml: 0 };
 
     // 2. Auto-predict WHEN EC will drop to lowerTriggerEc next & HOW MUCH will be needed then
     const postAdjustEc = method === 'quantitative'
@@ -2538,6 +2548,9 @@
 
     if (shouldRecord) {
       state.quantLogs = state.quantLogs || [];
+      const recN = isZeroRecord ? 0 : nowN_mg;
+      const recMl = isZeroRecord ? (preset.isSchool2to1 ? '0（S1:0mL / 2号:0mL）' : '0（追加なし）') : nowDoseObj.shortText;
+      const recTrend = isZeroRecord ? '肥料追加なし（0・点検/補水のみ）' : statusLabel;
       state.quantLogs.unshift({
         id: 'ql_' + Date.now(),
         date: today,
@@ -2551,20 +2564,22 @@
         waterL,
         ecNow,
         fertLabel: preset.label,
-        nowN_mg,
-        nowMl: nowDoseObj.shortText,
+        nowN_mg: recN,
+        nowMl: recMl,
         nextDate,
         estDaysUntilNext,
         nextN_mg,
         nextMl: nextDose.shortText,
-        trend: statusLabel,
+        trend: recTrend,
         by: profile.name || '担当者'
       });
       state.quantLogs = state.quantLogs.slice(0, 60);
       saveState();
       renderQuantTankSummary();
       renderQuantLogs();
-      showToast(`${dev.tank_name} の施肥を記録しました（次回目安：約${estDaysUntilNext}日後・${formatJP(nextDate)}ごろ）`);
+      showToast(isZeroRecord
+        ? `${dev.tank_name} を「肥料追加 0（点検・補水のみ）」で記録しました`
+        : `${dev.tank_name} の施肥を記録しました（次回目安：約${estDaysUntilNext}日後・${formatJP(nextDate)}ごろ）`);
     }
   }
 
@@ -2616,19 +2631,22 @@
     if (cntEl) cntEl.textContent = `${logs.length}件`;
     if (!listEl) return;
     listEl.innerHTML = logs.length
-      ? logs.slice(0, 10).map(l => `
+      ? logs.slice(0, 10).map(l => {
+          const isZero = !(l.nowN_mg > 0);
+          return `
           <div class="row-card">
             <div>
-              <div style="font-weight:700; font-size:13px;">${l.tankName}${l.tankVolL ? `(${l.tankVolL}L)` : ''}・${l.plants}株 — ${l.nowMl}${l.nowN_mg > 0 ? `（${l.nowN_mg}mgN）` : ''}</div>
+              <div style="font-weight:700; font-size:13px;">${l.tankName}${l.tankVolL ? `(${l.tankVolL}L)` : ''}・${l.plants}株 — 投入 ${isZero ? '0（追加なし・0mgN）' : `${l.nowMl}（${l.nowN_mg}mgN）`}</div>
               <div class="muted-text" style="font-size:11.5px;">
-                EC <strong>${formatEcBoth(l.ecNow)}</strong>${l.waterL > 0 ? ` ・ 補水 <strong>${l.waterL}L</strong>` : ''} → 次回目安 <strong>${formatJP(l.nextDate)}ごろ（${l.nextMl}）</strong>
+                EC <strong>${formatEcBoth(l.ecNow)}</strong> ・ 補水 <strong>${l.waterL || 0}L</strong> → 次回目安 <strong>${formatJP(l.nextDate)}ごろ（${l.nextMl}）</strong>
               </div>
               <div class="muted-text" style="font-size:11px;">${formatFullJP(l.date)} ・ ${l.trend} ・ 記録：${l.by}</div>
             </div>
-            <span class="badge badge-ok">記録済</span>
+            <span class="badge ${isZero ? 'badge-neutral' : 'badge-ok'}">${isZero ? '追加 0' : '記録済'}</span>
           </div>
-        `).join('')
-      : `<div class="empty-state">「今回の施肥を記録」を押すと、EC推移と次回予測の履歴がたまり予測精度が上がります。</div>`;
+        `;
+        }).join('')
+      : `<div class="empty-state">「今回の施肥を記録」または「肥料なし（0）で記録」を押すと、EC推移と次回予測の履歴がたまります。</div>`;
   }
 
   function runNutrientCheck(shouldRecord = false) {
@@ -3534,7 +3552,8 @@ function addEventOnce_(cal, title, dateStr) {
     });
     document.getElementById('quantEcNowInput')?.addEventListener('input', () => runQuantitativeCalc(false));
     document.getElementById('calcQuantBtn')?.addEventListener('click', () => runQuantitativeCalc(false));
-    document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc(true));
+    document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc('normal'));
+    document.getElementById('saveQuantZeroBtn')?.addEventListener('click', () => runQuantitativeCalc('zero'));
     document.getElementById('schoolWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
     document.getElementById('schoolChemWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
 
