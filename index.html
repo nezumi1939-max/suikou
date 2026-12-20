@@ -398,11 +398,11 @@
               <div id="quantTankSummary" class="advice-summary-strip" style="margin-top:0;"></div>
             </div>
             <div class="field full">
-              <label for="quantFertPreset">使用している液肥の種類</label>
+              <label for="quantFertPreset">使用している液肥の種類（学校公式原液に対応）</label>
               <select class="select" id="quantFertPreset">
-                <option value="oat_a">OATハウス A処方（100倍濃縮原液：N 26mg/mL）</option>
-                <option value="oat_sa">OATハウス SA処方（100倍濃縮原液：N 24mg/mL・Ca強化）</option>
-                <option value="hyponica">ハイポニカ液肥（500倍標準：A・B各 N 50mg/mL換算）</option>
+                <option value="school_s1_2" selected>学校標準：OATハウス S1号(75g/L)＋2号(100g/L)（比率 2：1）</option>
+                <option value="oat_a">OATハウス A処方（100倍濃縮原液：1号＋2号 同量）</option>
+                <option value="hyponica">ハイポニカ液肥（500倍標準：A・B各同量）</option>
                 <option value="custom">カスタム液肥（原液1mLあたりの窒素mgを手入力）</option>
               </select>
             </div>
@@ -419,8 +419,8 @@
               <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="3.0">
             </div>
             <div class="field">
-              <label for="quantEcNowInput">現在のタンクEC (mS/cm)</label>
-              <input class="input" id="quantEcNowInput" type="number" step="0.1" min="0" value="1.4">
+              <label for="quantEcNowInput">現在のタンクEC（1200 でも 1.2 でもOK）</label>
+              <input class="input" id="quantEcNowInput" type="number" step="any" min="0" value="1200">
             </div>
             <div class="field">
               <label for="quantNextDaysInput">次回施肥までの予定 (日後)</label>
@@ -453,8 +453,8 @@
               <select class="select" id="checkDeviceSelect"></select>
             </div>
             <div class="field">
-              <label for="checkEcInput">現在のEC (mS/cm)</label>
-              <input class="input" id="checkEcInput" type="number" step="0.1" value="1.5">
+              <label for="checkEcInput">現在のEC（1200 でも 1.2 でもOK）</label>
+              <input class="input" id="checkEcInput" type="number" step="any" value="1200">
             </div>
             <div class="field">
               <label for="checkPhInput">現在のpH</label>
@@ -470,6 +470,25 @@
             <button class="btn btn-primary btn-block" id="saveNutrientLogBtn">診断して記録する</button>
           </div>
           <div id="nutrientCheckOutput"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title-row">
+            <h2 class="card-title">学校公式：原液・欠乏追加・農薬調製 早見計算</h2>
+            <span class="badge badge-ok">本校基準</span>
+          </div>
+          <p class="muted-text" style="margin:0 0 10px; font-size:11.5px;">水量を入れるだけで、本校の原液濃度（S1号75g/L・2号100g/L・5/6/10号）や農薬調製量を自動計算します。</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="schoolWaterLInput">養液の水量 (L)</label>
+              <input class="input" id="schoolWaterLInput" type="number" step="0.5" min="0.5" value="10">
+            </div>
+            <div class="field">
+              <label for="schoolChemWaterLInput">農薬散布の水量 (L)</label>
+              <input class="input" id="schoolChemWaterLInput" type="number" step="0.5" min="0.5" value="1">
+            </div>
+          </div>
+          <div id="schoolManualCalcOutput"></div>
         </div>
 
         <div class="card">

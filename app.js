@@ -2173,12 +2173,53 @@
   }
 
   // ---------- Quantitative Nutrient Management (簡易・量的管理法＆次回施肥予測) ----------
+  // Convert either µS/cm (e.g. 1200) or mS/cm (e.g. 1.2) cleanly into mS/cm
+  function normalizeEcMs(rawVal) {
+    const v = parseFloat(rawVal);
+    if (isNaN(v) || v < 0) return 1.2;
+    return v >= 20 ? Math.round((v / 1000) * 100) / 100 : Math.round(v * 100) / 100;
+  }
+
+  function formatEcBoth(msVal) {
+    const ms = normalizeEcMs(msVal);
+    return `${ms.toFixed(2).replace(/0$/, '')} mS/cm（EC ${Math.round(ms * 1000)}）`;
+  }
+
+  // Exact official school stock-solution ratios verified from school manual photos:
+  // school_s1_2: OATハウスS1号 (75g/L, N 9.0% = 6.75mgN/mL) + 2号 (100g/L, N 11.0% = 11.0mgN/mL) in 2:1 ratio -> 24.5mgN per (S1 2mL + 2号 1mL)
   const FERT_PRESETS = {
-    oat_a:    { label: 'OATハウス A処方（100倍原液）', nPerMl: 26, g1Per1000mgN: 5.77, g2Per1000mgN: 3.85, unitLabel: 'A・B原液 各' },
-    oat_sa:   { label: 'OATハウス SA処方（100倍原液）', nPerMl: 24, g1Per1000mgN: 5.5,  g2Per1000mgN: 4.5,  unitLabel: 'A・B原液 各' },
+    school_s1_2: {
+      label: '学校標準：OATハウス S1号(75g/L)＋2号(100g/L)（比率2:1）',
+      isSchool2to1: true,
+      nPerSet: 24.5, // 1セット = S1号原液 2mL + 2号原液 1mL
+      g1Per1000mgN: 6.122, // 1.5g / 245mgN * 1000
+      g2Per1000mgN: 4.082, // 1.0g / 245mgN * 1000
+      unitLabel: 'S1号／2号'
+    },
+    oat_a:    { label: 'OATハウス A処方（100倍原液）', nPerMl: 26, g1Per1000mgN: 5.77, g2Per1000mgN: 3.85, unitLabel: '1号・2号原液 各' },
     hyponica: { label: 'ハイポニカ液肥（500倍標準）',  nPerMl: 50, g1Per1000mgN: null, g2Per1000mgN: null, unitLabel: 'A・B液 各' },
-    custom:   { label: 'カスタム液肥',                 nPerMl: 26, g1Per1000mgN: null, g2Per1000mgN: null, unitLabel: '原液' }
+    custom:   { label: 'カスタム液肥',                 nPerMl: 24.5, g1Per1000mgN: null, g2Per1000mgN: null, unitLabel: '原液' }
   };
+
+  function calcDoseFromN(nMg, preset, customNPerMl) {
+    if (preset.isSchool2to1) {
+      const sets = nMg / preset.nPerSet;
+      const s1Ml = Math.round(sets * 2 * 10) / 10;
+      const n2Ml = Math.round(sets * 1 * 10) / 10;
+      return {
+        primaryText: `S1号 ${s1Ml}mL ＋ 2号 ${n2Ml}mL`,
+        shortText: `S1:${s1Ml}mL / 2号:${n2Ml}mL`,
+        s1Ml, n2Ml, totalMl: Math.round((s1Ml + n2Ml) * 10) / 10
+      };
+    }
+    const perMl = preset === FERT_PRESETS.custom ? Math.max(1, customNPerMl) : preset.nPerMl;
+    const ml = Math.round((nMg / perMl) * 10) / 10;
+    return {
+      primaryText: `${preset.unitLabel} ${ml} mL`,
+      shortText: `${ml}mL`,
+      s1Ml: ml, n2Ml: ml, totalMl: ml
+    };
+  }
 
   // Verified stage-based nitrogen uptake (mgN / plant / day) grounded in NARO, Chiba Univ., Nagano/Ibaraki Ag. Exp. Stations
   function estimateDailyNPerPlant(crop, progressRatio) {
@@ -2235,14 +2276,13 @@
   function runQuantitativeCalc(shouldRecord = false) {
     const devId = document.getElementById('quantDeviceSelect')?.value || getDevices()[0].id;
     const dev = getDeviceById(devId);
-    const presetKey = document.getElementById('quantFertPreset')?.value || 'oat_a';
-    const preset = FERT_PRESETS[presetKey] || FERT_PRESETS.oat_a;
-    const customN = parseFloat(document.getElementById('quantCustomNInput')?.value) || 26;
-    const nPerMl = presetKey === 'custom' ? Math.max(1, customN) : preset.nPerMl;
+    const presetKey = document.getElementById('quantFertPreset')?.value || 'school_s1_2';
+    const preset = FERT_PRESETS[presetKey] || FERT_PRESETS.school_s1_2;
+    const customN = parseFloat(document.getElementById('quantCustomNInput')?.value) || 24.5;
 
     const elapsedDays = Math.max(1, parseInt(document.getElementById('quantDaysInput')?.value, 10) || 3);
     const waterL = Math.max(0, parseFloat(document.getElementById('quantWaterLInput')?.value) || 0);
-    const ecNow = Math.max(0, parseFloat(document.getElementById('quantEcNowInput')?.value) || 1.4);
+    const ecNow = normalizeEcMs(document.getElementById('quantEcNowInput')?.value);
     const nextDays = Math.max(1, parseInt(document.getElementById('quantNextDaysInput')?.value, 10) || 3);
 
     const batches = getTankBatchesForQuant(devId);
@@ -2307,10 +2347,10 @@
 
     // Current recommended dose (for elapsedDays of consumption) & Next predicted dose (for nextDays)
     const nowN_mg = Math.round(dailyNNow * elapsedDays * ecFactor);
-    const nowMl = Math.round((nowN_mg / nPerMl) * 10) / 10;
+    const nowDose = calcDoseFromN(nowN_mg, preset, customN);
 
     const nextN_mg = Math.round(dailyNNext * nextDays * ecFactor);
-    const nextMl = Math.round((nextN_mg / nPerMl) * 10) / 10;
+    const nextDose = calcDoseFromN(nextN_mg, preset, customN);
     const nextDate = addDays(today, nextDays);
 
     const waterPerPlantDayMl = totalPlants > 0 && waterL > 0
@@ -2318,7 +2358,7 @@
       : null;
 
     const powderHtml = (preset.g1Per1000mgN && preset.g2Per1000mgN)
-      ? `（粉体換算：1号 <strong>${((nowN_mg / 1000) * preset.g1Per1000mgN).toFixed(1)}g</strong> ＋ 2号 <strong>${((nowN_mg / 1000) * preset.g2Per1000mgN).toFixed(1)}g</strong>）`
+      ? `（粉体換算：${preset.isSchool2to1 ? 'S1号' : '1号'} <strong>${((nowN_mg / 1000) * preset.g1Per1000mgN).toFixed(1)}g</strong> ＋ 2号 <strong>${((nowN_mg / 1000) * preset.g2Per1000mgN).toFixed(1)}g</strong>）`
       : '';
 
     const outEl = document.getElementById('quantResultOutput');
@@ -2332,19 +2372,19 @@
           ${totalPlants === 0 ? `<div class="muted-text" style="font-size:11.5px; margin-bottom:6px;">※この系統に現在登録株がないため、標準レタス10株を仮定した参考値です。</div>` : ''}
           <div class="quant-grid">
             <div class="quant-kpi">
-              <span>今回（${elapsedDays}日分）の施肥目安</span>
-              <strong>${preset.unitLabel} ${nowMl} mL</strong>
-              <small>必要窒素量：約 ${nowN_mg.toLocaleString()} mgN</small>
+              <span>今回（${elapsedDays}日分）の投入量</span>
+              <strong style="font-size:15px;">${nowDose.primaryText}</strong>
+              <small>必要窒素量：約 ${nowN_mg.toLocaleString()} mgN${preset.isSchool2to1 ? '（比率2:1）' : ''}</small>
             </div>
             <div class="quant-kpi">
               <span>次回予測（${formatJP(nextDate)}・${nextDays}日後）</span>
-              <strong style="color:#2B6380;">${preset.unitLabel} ${nextMl} mL</strong>
+              <strong style="font-size:15px; color:#2B6380;">${nextDose.primaryText}</strong>
               <small>予測窒素量：約 ${nextN_mg.toLocaleString()} mgN</small>
             </div>
           </div>
           <div style="font-size:12px; display:flex; flex-direction:column; gap:5px;">
-            <div><strong>EC推移フィードバック：</strong>${ecAdvice}</div>
-            ${waterPerPlantDayMl !== null ? `<div><strong>実測吸水量：</strong>1株あたり <strong>約 ${waterPerPlantDayMl} mL/日</strong>（合計 ${waterL}L ÷ ${totalPlants}株 ÷ ${elapsedDays}日）— 水が減った分はまず真水で補水してから上記原液を投入してください。</div>` : `<div><strong>手順：</strong>減った分の真水をタンクへ補充してから、算出した原液（${preset.unitLabel} ${nowMl}mL）を少しずつ投入してください。</div>`}
+            <div><strong>現在EC：</strong>${formatEcBoth(ecNow)} ／ <strong>推移判定：</strong>${ecAdvice}</div>
+            ${waterPerPlantDayMl !== null ? `<div><strong>実測吸水量：</strong>1株あたり <strong>約 ${waterPerPlantDayMl} mL/日</strong>（合計 ${waterL}L ÷ ${totalPlants}株 ÷ ${elapsedDays}日）— 水が減った分はまず真水で補水してから上記原液を投入してください。</div>` : `<div><strong>手順：</strong>減った分の真水をタンクへ補充してから、算出した原液（${nowDose.primaryText}）を少しずつ投入してください。</div>`}
             ${powderHtml ? `<div class="muted-text" style="font-size:11.5px;">${powderHtml}</div>` : ''}
           </div>
         </div>
@@ -2365,10 +2405,10 @@
         ecNow,
         fertLabel: preset.label,
         nowN_mg,
-        nowMl,
+        nowMl: nowDose.shortText,
         nextDate,
         nextN_mg,
-        nextMl,
+        nextMl: nextDose.shortText,
         trend: ecTrendLabel,
         by: profile.name || '担当者'
       });
@@ -2378,6 +2418,47 @@
       renderQuantLogs();
       showToast(`${dev.tank_name} の量的管理施肥と次回予測（${formatJP(nextDate)}）を記録しました`);
     }
+  }
+
+  function renderSchoolManualCalc() {
+    const out = document.getElementById('schoolManualCalcOutput');
+    if (!out) return;
+    const w = Math.max(0.5, parseFloat(document.getElementById('schoolWaterLInput')?.value) || 10);
+    const cw = Math.max(0.5, parseFloat(document.getElementById('schoolChemWaterLInput')?.value) || 1);
+    const fmt = (n) => (Math.round(n * 100) / 100).toString();
+    out.innerHTML = `
+      <div class="proposal-box" style="margin-top:10px; font-size:12px;">
+        <div style="font-weight:700; color:var(--brand); margin-bottom:6px;">① 本校標準：S1号原液(75g/L) ＋ 2号原液(100g/L)（水量 ${w}L）</div>
+        <table class="relay-table" style="margin-top:0; margin-bottom:10px;">
+          <thead><tr><th>目標EC (µS/cm)</th><th>S1号原液 (75g/L)</th><th>2号原液 (100g/L)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>EC 約 600</strong> (0.6)</td><td><strong>${fmt(w * 5)} mL</strong></td><td><strong>${fmt(w * 2.5)} mL</strong></td></tr>
+            <tr><td><strong>EC 約 1200</strong> (1.2・標準)</td><td><strong>${fmt(w * 10)} mL</strong></td><td><strong>${fmt(w * 5)} mL</strong></td></tr>
+            <tr><td><strong>EC 約 2600</strong> (2.6)</td><td><strong>${fmt(w * 20)} mL</strong></td><td><strong>${fmt(w * 10)} mL</strong></td></tr>
+          </tbody>
+        </table>
+
+        <details style="margin-bottom:8px;">
+          <summary style="font-weight:700; cursor:pointer; color:var(--ink);">② S1号なし（N少量処方）＆ 欠乏時の単肥追加量（水量 ${w}L）</summary>
+          <div style="margin-top:6px; display:flex; flex-direction:column; gap:4px; font-size:11.5px;">
+            <div><strong>N少量（EC1200相当）：</strong>2号原液 <strong>${fmt(w * 5)}mL</strong> ／ 5号原液(3g/L) <strong>${fmt(w * 16.66)}mL</strong> ／ 6号原液(37.5g/L) <strong>${fmt(w * 5)}mL</strong> ／ 10号原液(64g/L) <strong>${fmt(w * 5)}mL</strong> ／ ポリリン酸K固形 <strong>${w * 120 >= 1000 ? `${fmt(w * 0.12)}g` : `${fmt(w * 120)}mg`}</strong></div>
+            <div><strong>リン酸追加：</strong>ポリリン酸K固形 <strong>${w * 60 >= 1000 ? `${fmt(w * 0.06)}g` : `${fmt(w * 60)}mg`}</strong></div>
+            <div><strong>カリウム追加：</strong>大塚10号原液(64g/L) <strong>${fmt(w * 2.5)} mL</strong></div>
+            <div><strong>マグネシウム追加：</strong>大塚6号原液(37.5g/L) <strong>${fmt(w * 2.5)} mL</strong></div>
+            <div><strong>微量要素(鉄・ホウ素)追加：</strong>大塚5号原液(3g/L) <strong>${fmt(w * 8.3)} mL</strong></div>
+          </div>
+        </details>
+
+        <details>
+          <summary style="font-weight:700; cursor:pointer; color:var(--ink);">③ 本校の農薬調製早見（散布水量 ${cw}L）</summary>
+          <div style="margin-top:6px; display:flex; flex-direction:column; gap:4px; font-size:11.5px;">
+            <div><strong>展着剤 アプローチBI（1000倍）：</strong><strong>${fmt(cw * 1.0)} mL</strong></div>
+            <div><strong>スピノエース顆粒水和剤：</strong>非結球アブラナ科(2500倍) <strong>${fmt(cw * 0.4)}g</strong> ／ 水菜・大阪シロナ(5000倍) <strong>${fmt(cw * 0.2)}g</strong> ／ ハーブ類(10000倍) <strong>${fmt(cw * 0.1)}g</strong></div>
+            <div><strong>アディオン乳剤（2000倍）：</strong><strong>${fmt(cw * 0.5)} mL</strong>（レタス・アブラナ科全般OK／シュンギク・ハーブ類は使用不可）</div>
+          </div>
+        </details>
+      </div>
+    `;
   }
 
   function renderQuantLogs() {
@@ -2390,9 +2471,9 @@
       ? logs.slice(0, 10).map(l => `
           <div class="row-card">
             <div>
-              <div style="font-weight:700; font-size:13px;">${l.tankName}（${l.plants}株）— 投入 ${l.nowMl}mL（${l.nowN_mg}mgN）</div>
+              <div style="font-weight:700; font-size:13px;">${l.tankName}（${l.plants}株）— 投入 ${l.nowMl}（${l.nowN_mg}mgN）</div>
               <div class="muted-text" style="font-size:11.5px;">
-                EC <strong>${l.ecNow}</strong> ・ 吸水 <strong>${l.waterL}L</strong>/${l.elapsedDays}日 → 次回予測 <strong>${formatJP(l.nextDate)}：${l.nextMl}mL</strong>
+                EC <strong>${formatEcBoth(l.ecNow)}</strong> ・ 吸水 <strong>${l.waterL}L</strong>/${l.elapsedDays}日 → 次回予測 <strong>${formatJP(l.nextDate)}：${l.nextMl}</strong>
               </div>
               <div class="muted-text" style="font-size:11px;">${formatFullJP(l.date)} ・ ${l.trend} ・ 記録：${l.by}</div>
             </div>
@@ -2404,7 +2485,7 @@
 
   function runNutrientCheck(shouldRecord = false) {
     const devId = document.getElementById('checkDeviceSelect').value;
-    const ec = parseFloat(document.getElementById('checkEcInput').value);
+    const ec = normalizeEcMs(document.getElementById('checkEcInput').value);
     const ph = parseFloat(document.getElementById('checkPhInput').value);
     const wt = parseFloat(document.getElementById('checkWaterTempInput').value);
     const dev = getDeviceById(devId);
@@ -3193,6 +3274,7 @@ function addEventOnce_(cal, title, dateStr) {
     renderNutrientLogs();
     renderQuantLogs();
     runQuantitativeCalc(false);
+    renderSchoolManualCalc();
   }
 
   // ---------- Event Wiring ----------
@@ -3292,6 +3374,8 @@ function addEventOnce_(cal, title, dateStr) {
     });
     document.getElementById('calcQuantBtn')?.addEventListener('click', () => runQuantitativeCalc(false));
     document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc(true));
+    document.getElementById('schoolWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
+    document.getElementById('schoolChemWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
 
     // 3D Rack pointer drag rotation (mouse + touch)
     let didDrag3d = false;
