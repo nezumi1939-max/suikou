@@ -382,11 +382,11 @@
 
         <div class="card">
           <div class="card-title-row">
-            <h2 class="card-title">簡易・量的管理法 ＆ 次回施肥の自動予測</h2>
-            <span class="badge badge-ok">減ったら追加モード</span>
+            <h2 class="card-title">簡易・量的管理法 ＆ 濃度管理（自動予測）</h2>
+            <span class="badge badge-ok" id="quantModeBadge">量的管理モード</span>
           </div>
           <p class="muted-text" style="margin:0 0 10px; font-size:12px;">
-            「今のEC」と「タンク水量」を入れるだけ。登録中の作物（小松菜等）の<strong>適正EC・株数・生育ステージ</strong>から、<strong>今すぐ足す量</strong>と<strong>次に減りそうな日＆予測量</strong>を自動算出します。
+            <strong>量的管理</strong>（株数×生育ステージ×経過日数で「食べた分」を投入しEC推移で補正）と、<strong>濃度管理</strong>（目標ECへ戻す）を切り替えられます。S1号に含まれる微量要素の内訳も自動計算します。
           </p>
 
           <div class="form-grid">
@@ -396,6 +396,13 @@
             </div>
             <div class="field full">
               <div id="quantTankSummary" class="advice-summary-strip" style="margin-top:0;"></div>
+            </div>
+            <div class="field full">
+              <label for="quantMethodSelect">管理方式の切り替え</label>
+              <select class="select" id="quantMethodSelect">
+                <option value="quantitative" selected>量的管理法（株の吸収量ベースで投入・EC推移で±補正）</option>
+                <option value="concentration">濃度管理法（今のECを目標ECへ戻す量を算出）</option>
+              </select>
             </div>
             <div class="field full">
               <label for="quantFertPreset">使用している液肥の種類（学校公式原液に対応）</label>
@@ -410,6 +417,10 @@
               <label for="quantCustomNInput">カスタム原液 1mLあたりの窒素含有量 (mgN/mL)</label>
               <input class="input" id="quantCustomNInput" type="number" step="1" min="1" value="24.5">
             </div>
+            <div class="field" id="quantDaysField">
+              <label for="quantDaysInput">前回施肥からの日数 (日) ※記録から自動</label>
+              <input class="input" id="quantDaysInput" type="number" step="1" min="1" max="30" value="3">
+            </div>
             <div class="field">
               <label for="quantTankVolInput">タンクの水量 (L) ※タンクごとに記憶</label>
               <input class="input" id="quantTankVolInput" type="number" step="1" min="1" max="500" value="20">
@@ -418,14 +429,14 @@
               <label for="quantEcNowInput">現在のタンクEC（1200 でも 1.2 でもOK）</label>
               <input class="input" id="quantEcNowInput" type="number" step="any" min="0" value="1000">
             </div>
-            <div class="field full">
-              <label for="quantWaterLInput">今回足した真水の量 (L) ※任意・吸水量メモ用</label>
+            <div class="field">
+              <label for="quantWaterLInput">今回足した真水 (L) ※任意</label>
               <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="3.0">
             </div>
           </div>
 
           <div style="display:flex; gap:8px; margin-top:12px;">
-            <button class="btn btn-secondary btn-block" id="calcQuantBtn">今すぐ足す量と次回時期を予測</button>
+            <button class="btn btn-secondary btn-block" id="calcQuantBtn">施肥量と次回時期を予測</button>
             <button class="btn btn-primary btn-block" id="saveQuantLogBtn">今回の施肥を記録</button>
           </div>
           <div id="quantResultOutput"></div>
