@@ -2168,6 +2168,7 @@
       const prevDev = devSel.value;
       devSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
       if (prevDev && getDevices().some(d => d.id === prevDev)) devSel.value = prevDev;
+      syncCheckTargetEcInputs(devSel.value);
     }
     const qDevSel = document.getElementById('quantDeviceSelect');
     if (qDevSel) {
@@ -2265,17 +2266,43 @@
     return Number.isFinite(v) && v >= 1 ? v : 20;
   }
 
+  function parseOptionalEcMs(rawVal) {
+    const s = String(rawVal ?? '').trim();
+    if (!s) return null;
+    const v = parseFloat(s);
+    if (!Number.isFinite(v) || v < 0) return null;
+    return v >= 20 ? Math.round((v / 1000) * 100) / 100 : Math.round(v * 100) / 100;
+  }
+
   function syncQuantTankVolInput(devId) {
     const dev = getDeviceById(devId);
+    if (!dev) return;
     const volEl = document.getElementById('quantTankVolInput');
-    if (volEl && dev) volEl.value = getSavedTankVolume(dev.tank_id);
+    if (volEl) volEl.value = getSavedTankVolume(dev.tank_id);
     const daysEl = document.getElementById('quantDaysInput');
-    if (daysEl && dev) {
+    if (daysEl) {
       const prevFertLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id && (l.nowN_mg || 0) > 0);
       if (prevFertLog) {
         daysEl.value = Math.max(0, diffDays(prevFertLog.date, todayISO()));
       }
     }
+    state.tankEcTargets = state.tankEcTargets || {};
+    const savedEc = state.tankEcTargets[dev.tank_id] || {};
+    const tEl = document.getElementById('quantTargetEcInput');
+    const lEl = document.getElementById('quantLowerEcInput');
+    if (tEl) tEl.value = savedEc.targetRaw ?? '';
+    if (lEl) lEl.value = savedEc.lowerRaw ?? '';
+  }
+
+  function syncCheckTargetEcInputs(devId) {
+    const dev = getDeviceById(devId);
+    if (!dev) return;
+    state.checkEcTargets = state.checkEcTargets || {};
+    const saved = state.checkEcTargets[dev.tank_id] || {};
+    const minEl = document.getElementById('checkTargetEcMinInput');
+    const maxEl = document.getElementById('checkTargetEcMaxInput');
+    if (minEl) minEl.value = saved.minRaw ?? '';
+    if (maxEl) maxEl.value = saved.maxRaw ?? '';
   }
 
   // Verified OATハウス S1号 (75g/L) + 2号 (100g/L) macro & micronutrient breakdown from school manual
@@ -2308,7 +2335,7 @@
     `;
   }
 
-  function getTankEcTargets(batches) {
+  function getTankEcTargets(batches, tankId = null) {
     let optEcMinSum = 0, optEcMaxSum = 0, weightCnt = 0;
     for (const b of batches) {
       const c = getCropById(b.cropId);
@@ -2318,11 +2345,28 @@
       optEcMaxSum += eMax * b.holes.length;
       weightCnt += b.holes.length;
     }
-    const optEcMin = weightCnt > 0 ? (optEcMinSum / weightCnt) : 1.0;
-    const optEcMax = weightCnt > 0 ? (optEcMaxSum / weightCnt) : 1.5;
-    const targetEc = Math.round(((optEcMin + optEcMax) / 2) * 20) / 20;
-    const lowerTriggerEc = Math.max(0.6, Math.min(Math.round(optEcMin * 20) / 20, Math.round((targetEc - 0.2) * 20) / 20));
-    return { optEcMin, optEcMax, targetEc, lowerTriggerEc };
+    let optEcMin = weightCnt > 0 ? (optEcMinSum / weightCnt) : 1.0;
+    let optEcMax = weightCnt > 0 ? (optEcMaxSum / weightCnt) : 1.5;
+    let targetEc = Math.round(((optEcMin + optEcMax) / 2) * 20) / 20;
+    let lowerTriggerEc = Math.max(0.4, Math.min(Math.round(optEcMin * 20) / 20, Math.round((targetEc - 0.2) * 20) / 20));
+    let isCustom = false;
+
+    const customTarget = parseOptionalEcMs(document.getElementById('quantTargetEcInput')?.value);
+    const customLower = parseOptionalEcMs(document.getElementById('quantLowerEcInput')?.value);
+    if (customTarget !== null && customTarget > 0) {
+      targetEc = customTarget;
+      optEcMax = Math.max(customTarget + 0.2, Math.round((customTarget + 0.25) * 20) / 20);
+      optEcMin = Math.max(0.2, Math.round((customTarget - 0.25) * 20) / 20);
+      lowerTriggerEc = Math.max(0.2, Math.round((targetEc - 0.2) * 20) / 20);
+      isCustom = true;
+    }
+    if (customLower !== null && customLower >= 0) {
+      lowerTriggerEc = Math.min(customLower, Math.max(0.1, targetEc - 0.05));
+      optEcMin = customLower;
+      isCustom = true;
+    }
+    if (optEcMax < targetEc) optEcMax = targetEc;
+    return { optEcMin, optEcMax, targetEc, lowerTriggerEc, isCustom };
   }
 
   function renderQuantTankSummary() {
@@ -2332,20 +2376,12 @@
     const dev = getDeviceById(devId);
     const batches = getTankBatchesForQuant(devId);
     const totalPlants = batches.reduce((s, b) => s + b.holes.length, 0);
-    const today = todayISO();
-    let dailyN = 0;
-    for (const b of batches) {
-      const c = getCropById(b.cropId);
-      const span = Math.max(1, diffDays(b.transplantDate, b.harvestDate));
-      const el = Math.max(0, diffDays(b.transplantDate, today));
-      dailyN += b.holes.length * estimateDailyNPerPlant(c, el / span);
-    }
-    const ecTargets = getTankEcTargets(batches);
+    const ecTargets = getTankEcTargets(batches, dev.tank_id);
     const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
     summaryEl.innerHTML = `
       <div><span>対象系統</span><strong>${dev.tank_name}</strong></div>
       <div><span>稼働株数</span><strong>${totalPlants}株（${batches.length}バッチ）</strong></div>
-      <div><span>適正EC目標</span><strong>EC ${Math.round(ecTargets.targetEc * 1000)}（${Math.round(ecTargets.optEcMin * 1000)}〜${Math.round(ecTargets.optEcMax * 1000)}）</strong></div>
+      <div><span>目標EC${ecTargets.isCustom ? '（手動設定）' : '（作物自動）'}</span><strong>EC ${Math.round(ecTargets.targetEc * 1000)}（下限 ${Math.round(ecTargets.lowerTriggerEc * 1000)}）</strong></div>
       <div><span>前回記録</span><strong>${prevLog ? `EC ${Math.round(prevLog.ecNow * 1000)} (${formatJP(prevLog.date)})` : '未記録'}</strong></div>
     `;
   }
@@ -2379,7 +2415,7 @@
     const totalPlants = batches.reduce((s, b) => s + b.holes.length, 0);
     const today = todayISO();
 
-    const { optEcMin, optEcMax, targetEc, lowerTriggerEc } = getTankEcTargets(batches);
+    const { optEcMin, optEcMax, targetEc, lowerTriggerEc, isCustom } = getTankEcTargets(batches, dev.tank_id);
 
     // Daily total N demand of plants currently in this tank (fallback: 10 standard lettuces if empty)
     const calcDailyNAtOffset = (dayOffset) => {
@@ -2399,7 +2435,7 @@
     const dailyEcDropMs = dailyNNow / (tankVolL * N_MG_PER_MS_PER_L);
 
     const prevLog = (state.quantLogs || []).find(l => l.tankId === dev.tank_id);
-    const autoElapsedDays = prevLog ? Math.max(1, diffDays(prevLog.date, today)) : elapsedDays;
+    const autoElapsedDays = prevLog ? Math.max(0, diffDays(prevLog.date, today)) : elapsedDays;
 
     // 1. Calculate THIS fertilization based on selected mode (True Quantitative vs. Concentration)
     let nowN_mg = 0;
@@ -2466,7 +2502,7 @@
         statusBadge = 'badge-ok';
         statusLabel = '良好（追加不要）';
       }
-      methodNote = `<strong>濃度管理モード：</strong>今のタンクECを登録作物の適正中央値（EC ${Math.round(targetEc * 1000)}）に揃える計算です。`;
+      methodNote = `<strong>濃度管理モード：</strong>今のタンクECを${isCustom ? '手動設定した目標値' : '登録作物の適正中央値'}（<strong>EC ${Math.round(targetEc * 1000)}</strong>）に揃える計算です。`;
     }
 
     const nowDoseObj = nowN_mg > 0
@@ -2496,7 +2532,7 @@
     const nextN_mg = Math.round(cumN * ecFactor);
     const nextDose = calcDoseFromN(nextN_mg, preset, customN);
 
-    const waterPerPlantDayMl = (totalPlants > 0 && waterL > 0 && autoElapsedDays)
+    const waterPerPlantDayMl = (totalPlants > 0 && waterL > 0 && autoElapsedDays > 0)
       ? Math.round((waterL * 1000) / (totalPlants * autoElapsedDays))
       : null;
 
@@ -2588,13 +2624,18 @@
     if (!out) return;
     const w = Math.max(0.5, parseFloat(document.getElementById('schoolWaterLInput')?.value) || 10);
     const cw = Math.max(0.5, parseFloat(document.getElementById('schoolChemWaterLInput')?.value) || 1);
+    const customEcMs = parseOptionalEcMs(document.getElementById('schoolCustomEcInput')?.value);
     const fmt = (n) => (Math.round(n * 100) / 100).toString();
+    const customEcRow = (customEcMs !== null && customEcMs > 0)
+      ? `<tr style="background:#EDF6F0;"><td><strong>★指定 EC ${Math.round(customEcMs * 1000)}</strong> (${customEcMs})</td><td><strong>${fmt(w * (customEcMs / 1.2) * 10)} mL</strong></td><td><strong>${fmt(w * (customEcMs / 1.2) * 5)} mL</strong></td></tr>`
+      : '';
     out.innerHTML = `
       <div class="proposal-box" style="margin-top:10px; font-size:12px;">
         <div style="font-weight:700; color:var(--brand); margin-bottom:6px;">① 本校標準：S1号原液(75g/L) ＋ 2号原液(100g/L)（水量 ${w}L）</div>
         <table class="relay-table" style="margin-top:0; margin-bottom:10px;">
           <thead><tr><th>目標EC (µS/cm)</th><th>S1号原液 (75g/L)</th><th>2号原液 (100g/L)</th></tr></thead>
           <tbody>
+            ${customEcRow}
             <tr><td><strong>EC 約 600</strong> (0.6)</td><td><strong>${fmt(w * 5)} mL</strong></td><td><strong>${fmt(w * 2.5)} mL</strong></td></tr>
             <tr><td><strong>EC 約 1200</strong> (1.2・標準)</td><td><strong>${fmt(w * 10)} mL</strong></td><td><strong>${fmt(w * 5)} mL</strong></td></tr>
             <tr><td><strong>EC 約 2600</strong> (2.6)</td><td><strong>${fmt(w * 20)} mL</strong></td><td><strong>${fmt(w * 10)} mL</strong></td></tr>
@@ -2669,15 +2710,23 @@
 
     let optEcMin = Math.max(...ecMins), optEcMax = Math.min(...ecMaxs);
     if (optEcMin > optEcMax) { optEcMin = Math.round((ecMins.reduce((a, b) => a + b, 0) / ecMins.length) * 10) / 10; optEcMax = Math.round((ecMaxs.reduce((a, b) => a + b, 0) / ecMaxs.length) * 10) / 10; }
+    const customCheckMin = parseOptionalEcMs(document.getElementById('checkTargetEcMinInput')?.value);
+    const customCheckMax = parseOptionalEcMs(document.getElementById('checkTargetEcMaxInput')?.value);
+    let checkEcSource = '作物基準';
+    if (customCheckMin !== null) { optEcMin = customCheckMin; checkEcSource = '手動設定'; }
+    if (customCheckMax !== null) { optEcMax = customCheckMax; checkEcSource = '手動設定'; }
+    if (optEcMin > optEcMax) { const tmp = optEcMin; optEcMin = optEcMax; optEcMax = tmp; }
+
     let optPhMin = Math.max(...phMins), optPhMax = Math.min(...phMaxs);
     if (optPhMin > optPhMax) { optPhMin = Math.round((phMins.reduce((a, b) => a + b, 0) / phMins.length) * 10) / 10; optPhMax = Math.round((phMaxs.reduce((a, b) => a + b, 0) / phMaxs.length) * 10) / 10; }
     let optWtMin = Math.max(...wtMins), optWtMax = Math.min(...wtMaxs);
     if (optWtMin > optWtMax) { optWtMin = Math.round(wtMins.reduce((a, b) => a + b, 0) / wtMins.length); optWtMax = Math.round(wtMaxs.reduce((a, b) => a + b, 0) / wtMaxs.length); }
 
+    const ecRangeText = `EC ${Math.round(optEcMin * 1000)}〜${Math.round(optEcMax * 1000)}（${optEcMin}〜${optEcMax}・${checkEcSource}）`;
     const checks = [];
-    if (ec < optEcMin) checks.push({ st: 'warn', label: 'EC低め', msg: `現在 ${ec}（目安 ${optEcMin}〜${optEcMax}）。液肥原液を少しずつ追加してください。` });
-    else if (ec > optEcMax) checks.push({ st: 'danger', label: 'EC高め', msg: `現在 ${ec}（目安 ${optEcMin}〜${optEcMax}）。真水を足して薄めてください。` });
-    else checks.push({ st: 'ok', label: 'EC適正', msg: `現在 ${ec} mS/cm（目安 ${optEcMin}〜${optEcMax} で良好）。` });
+    if (ec < optEcMin) checks.push({ st: 'warn', label: 'EC低め', msg: `現在 ${formatEcBoth(ec)}（目標 ${ecRangeText}）。液肥原液を少しずつ追加してください。` });
+    else if (ec > optEcMax) checks.push({ st: 'danger', label: 'EC高め', msg: `現在 ${formatEcBoth(ec)}（目標 ${ecRangeText}）。真水を足して薄めてください。` });
+    else checks.push({ st: 'ok', label: 'EC適正', msg: `現在 ${formatEcBoth(ec)}（目標 ${ecRangeText} で良好）。` });
 
     if (ph < optPhMin) checks.push({ st: 'warn', label: 'pH酸性寄り', msg: `現在 ${ph}（目安 ${optPhMin}〜${optPhMax}）。pHアップ剤または水道水補充で調整。` });
     else if (ph > optPhMax) checks.push({ st: 'warn', label: 'pHアルカリ寄り', msg: `現在 ${ph}（目安 ${optPhMin}〜${optPhMax}）。pHダウン剤で下げてください。` });
@@ -3525,6 +3574,24 @@ function addEventOnce_(cal, title, dateStr) {
       showToast('選択中の段を空にしました');
     });
 
+    document.getElementById('checkDeviceSelect')?.addEventListener('change', (e) => {
+      syncCheckTargetEcInputs(e.target.value);
+      runNutrientCheck(false);
+    });
+    ['checkTargetEcMinInput', 'checkTargetEcMaxInput'].forEach(id => {
+      document.getElementById(id)?.addEventListener('input', () => {
+        const dev = getDeviceById(document.getElementById('checkDeviceSelect')?.value);
+        if (dev) {
+          state.checkEcTargets = state.checkEcTargets || {};
+          state.checkEcTargets[dev.tank_id] = {
+            minRaw: document.getElementById('checkTargetEcMinInput')?.value ?? '',
+            maxRaw: document.getElementById('checkTargetEcMaxInput')?.value ?? ''
+          };
+          saveState(true);
+        }
+        runNutrientCheck(false);
+      });
+    });
     document.getElementById('runNutrientCheckBtn').addEventListener('click', () => runNutrientCheck(false));
     document.getElementById('saveNutrientLogBtn').addEventListener('click', () => runNutrientCheck(true));
 
@@ -3536,6 +3603,21 @@ function addEventOnce_(cal, title, dateStr) {
     });
     document.getElementById('quantMethodSelect')?.addEventListener('change', () => runQuantitativeCalc(false));
     document.getElementById('quantDaysInput')?.addEventListener('input', () => runQuantitativeCalc(false));
+    ['quantTargetEcInput', 'quantLowerEcInput'].forEach(id => {
+      document.getElementById(id)?.addEventListener('input', () => {
+        const dev = getDeviceById(document.getElementById('quantDeviceSelect')?.value);
+        if (dev) {
+          state.tankEcTargets = state.tankEcTargets || {};
+          state.tankEcTargets[dev.tank_id] = {
+            targetRaw: document.getElementById('quantTargetEcInput')?.value ?? '',
+            lowerRaw: document.getElementById('quantLowerEcInput')?.value ?? ''
+          };
+          saveState(true);
+        }
+        renderQuantTankSummary();
+        runQuantitativeCalc(false);
+      });
+    });
     document.getElementById('quantFertPreset')?.addEventListener('change', (e) => {
       const f = document.getElementById('quantCustomNField');
       if (f) f.style.display = e.target.value === 'custom' ? 'flex' : 'none';
@@ -3555,6 +3637,7 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('saveQuantLogBtn')?.addEventListener('click', () => runQuantitativeCalc('normal'));
     document.getElementById('saveQuantZeroBtn')?.addEventListener('click', () => runQuantitativeCalc('zero'));
     document.getElementById('schoolWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
+    document.getElementById('schoolCustomEcInput')?.addEventListener('input', renderSchoolManualCalc);
     document.getElementById('schoolChemWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
 
     // 3D Rack pointer drag rotation (mouse + touch)

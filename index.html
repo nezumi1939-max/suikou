@@ -418,7 +418,7 @@
               <input class="input" id="quantCustomNInput" type="number" step="1" min="1" value="24.5">
             </div>
             <div class="field" id="quantDaysField">
-              <label for="quantDaysInput">前回施肥からの日数 (日) ※0入力可・記録から自動</label>
+              <label for="quantDaysInput">施肥日数／前回からの日数 (日) ※0日も入力可</label>
               <input class="input" id="quantDaysInput" type="number" step="1" min="0" max="30" value="3">
             </div>
             <div class="field">
@@ -432,6 +432,14 @@
             <div class="field">
               <label for="quantWaterLInput">今回足した真水 (L) ※未補水なら0</label>
               <input class="input" id="quantWaterLInput" type="number" step="0.5" min="0" value="0">
+            </div>
+            <div class="field">
+              <label for="quantTargetEcInput">目標EC（任意・例: 1200／空欄で自動）</label>
+              <input class="input" id="quantTargetEcInput" type="number" step="any" min="0" placeholder="空欄＝作物から自動">
+            </div>
+            <div class="field">
+              <label for="quantLowerEcInput">下限EC・追肥目安（任意・例: 1000／空欄で自動）</label>
+              <input class="input" id="quantLowerEcInput" type="number" step="any" min="0" placeholder="空欄＝作物から自動">
             </div>
           </div>
 
@@ -462,11 +470,19 @@
             </div>
             <div class="field">
               <label for="checkEcInput">現在のEC（1200 でも 1.2 でもOK）</label>
-              <input class="input" id="checkEcInput" type="number" step="any" value="1200">
+              <input class="input" id="checkEcInput" type="number" step="any" min="0" value="1200">
             </div>
             <div class="field">
               <label for="checkPhInput">現在のpH</label>
               <input class="input" id="checkPhInput" type="number" step="0.1" value="6.0">
+            </div>
+            <div class="field">
+              <label for="checkTargetEcMinInput">目標EC 下限（任意・例: 1000／空欄で自動）</label>
+              <input class="input" id="checkTargetEcMinInput" type="number" step="any" min="0" placeholder="空欄＝作物から自動">
+            </div>
+            <div class="field">
+              <label for="checkTargetEcMaxInput">目標EC 上限（任意・例: 1500／空欄で自動）</label>
+              <input class="input" id="checkTargetEcMaxInput" type="number" step="any" min="0" placeholder="空欄＝作物から自動">
             </div>
             <div class="field full">
               <label for="checkWaterTempInput">現在の水温 (℃)</label>
@@ -492,6 +508,10 @@
               <input class="input" id="schoolWaterLInput" type="number" step="0.5" min="0.5" value="10">
             </div>
             <div class="field">
+              <label for="schoolCustomEcInput">任意の目標EC（例: 1000・空欄可）</label>
+              <input class="input" id="schoolCustomEcInput" type="number" step="any" min="0" placeholder="例: 1000 や 1.5">
+            </div>
+            <div class="field full">
               <label for="schoolChemWaterLInput">農薬散布の水量 (L)</label>
               <input class="input" id="schoolChemWaterLInput" type="number" step="0.5" min="0.5" value="1">
             </div>
