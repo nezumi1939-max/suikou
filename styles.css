@@ -1946,3 +1946,37 @@ body.mobile-frame-mode .symptom-grid.visual-list {
 .relay-table tr:last-child td {
   border-bottom: none;
 }
+
+.week-pattern-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.week-cell {
+  border-radius: 9px;
+  padding: 7px 6px;
+  text-align: center;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+}
+
+.week-cell.active {
+  background: var(--brand-soft);
+  border-color: #B9D4C2;
+  color: var(--brand);
+  font-weight: 700;
+}
+
+.week-cell span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.week-cell.active span {
+  color: var(--brand-mid);
+}

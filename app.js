@@ -1840,6 +1840,8 @@
 
     document.getElementById('planSaleDateField').style.display = plannerMode === 'sale' ? 'flex' : 'none';
     document.getElementById('planIntervalField').style.display = plannerMode === 'yearround' ? 'flex' : 'none';
+    const wdField = document.getElementById('planWeekdayField');
+    if (wdField) wdField.style.display = plannerMode === 'yearround' ? 'flex' : 'none';
     document.querySelectorAll('[data-planner-mode]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.plannerMode === plannerMode);
     });
@@ -1899,56 +1901,108 @@
         </div>
       `;
     } else {
-      // Year-round continuous rotation mode
-      const interval = Math.max(7, parseInt(document.getElementById('planIntervalSelect')?.value, 10) || 14);
-      const baseSched = calculateSchedule(crop, today, 'sow', roomTempC, lightEnv);
-      const seedDays = Math.max(0, diffDays(baseSched.sowDate, baseSched.transplantDate));
-      const growDays = Math.max(5, diffDays(baseSched.transplantDate, baseSched.harvestDate));
-      const panelBatchesConcurrent = Math.max(1, Math.ceil(growDays / interval));
-      const nurseryBatchesConcurrent = seedDays > 0 ? Math.max(1, Math.ceil(seedDays / interval)) : 0;
-      const neededPanelHoles = panelBatchesConcurrent * qty;
-      const neededNurserySlots = nurseryBatchesConcurrent * qty;
+      // Monthly 4-week calendar year-round rotation mode (月1回 / 月2回 / 月3回 / 月4回=毎週)
+      const MONTHLY_PATTERNS = {
+        m1: { label: '毎月1回（第1週）', weeks: [1], perMonth: 1, note: '毎月 第1週に1回収穫します。定植〜収穫が約30日以内なら常に1回転分の穴だけで無理なく回せます。' },
+        m2: { label: '毎月2回（第1・第3週）', weeks: [1, 3], perMonth: 2, note: '毎月 第1週・第3週の2回収穫（隔週）。必要穴数が抑えられ、他の野菜とも両立しやすい定番ペースです。' },
+        m3: { label: '毎月3回（第1〜3週・第4週お休み）', weeks: [1, 2, 3], perMonth: 3, note: '1ヶ月4週のうち第1〜3週に必ず収穫し、第4週は清掃・調整・予備週にできます。3週連続になるためピーク時の必要穴数は毎週（月4回）とほぼ同じですが、第4週で確実にリセットできるのが強みです。' },
+        m4: { label: '毎月4回＝毎週（第1〜4週すべて）', weeks: [1, 2, 3, 4], perMonth: 4, note: '毎月 第1〜4週のすべてで毎週収穫するフル稼働ペースです（5週目がある月だけ予備・休養週になります）。月3回より年間12回多く出荷できます。' }
+      };
+      const patKey = document.getElementById('planIntervalSelect')?.value || 'm2';
+      const pat = MONTHLY_PATTERNS[patKey] || MONTHLY_PATTERNS.m2;
+      const weekday = parseInt(document.getElementById('planWeekdaySelect')?.value ?? '5', 10);
+      const wdNames = ['日', '月', '火', '水', '木', '金', '土'];
 
+      function nthWeekdayISO(year, month0, wd, nth) {
+        const first = new Date(year, month0, 1);
+        const offset = (wd - first.getDay() + 7) % 7;
+        const day = 1 + offset + (nth - 1) * 7;
+        const d = new Date(year, month0, day);
+        if (d.getMonth() !== month0) return null;
+        return formatDateISO(d);
+      }
+
+      // Generate real upcoming monthly-week schedules over next 5 months
+      const nowDt = new Date(today + 'T00:00:00');
+      const allUpcoming = [];
+      for (let mOff = 0; mOff < 6; mOff++) {
+        const ref = new Date(nowDt.getFullYear(), nowDt.getMonth() + mOff, 1);
+        const y = ref.getFullYear(), m0 = ref.getMonth();
+        for (const wNum of pat.weeks) {
+          const harvIso = nthWeekdayISO(y, m0, weekday, wNum);
+          if (!harvIso) continue;
+          const sc = calculateFromHarvestDate(crop, harvIso, roomTempC, lightEnv);
+          if (sc.sowDate >= today) {
+            allUpcoming.push({ month: m0 + 1, weekNum: wNum, ...sc });
+          }
+        }
+      }
+
+      // Simulate exact steady-state max concurrent batches across a full 3-month window
+      let maxPanelBatches = 1, maxNurseryBatches = 0;
+      if (allUpcoming.length >= 2) {
+        const simStart = allUpcoming[Math.min(1, allUpcoming.length - 1)].sowDate;
+        const simEnd = allUpcoming[allUpcoming.length - 1].harvestDate;
+        const spanDays = Math.min(120, Math.max(1, diffDays(simStart, simEnd)));
+        for (let d = 0; d <= spanDays; d++) {
+          const cur = addDays(simStart, d);
+          let pCnt = 0, nCnt = 0;
+          for (const item of allUpcoming) {
+            if (cur >= item.transplantDate && cur < item.harvestDate) pCnt++;
+            if (item.sowDate !== item.transplantDate && cur >= item.sowDate && cur < item.transplantDate) nCnt++;
+          }
+          if (pCnt > maxPanelBatches) maxPanelBatches = pCnt;
+          if (nCnt > maxNurseryBatches) maxNurseryBatches = nCnt;
+        }
+      }
+
+      const neededPanelHoles = maxPanelBatches * qty;
+      const neededNurserySlots = maxNurseryBatches * qty;
       const compatibleTotalHoles = getDevices()
         .filter(d => evaluateDeviceCompatibility(d, crop).suitStatus === 'ok')
         .reduce((s, d) => s + d.total_holes, 0);
       const canRunOnRack = compatibleTotalHoles >= neededPanelHoles;
-      const monthlyKg = ((qty * avgWeightG(crop) * (30 / interval)) / 1000).toFixed(1);
+      const monthlyKg = ((qty * avgWeightG(crop) * pat.perMonth) / 1000).toFixed(1);
+      const displayCycles = allUpcoming.slice(0, 6);
+      const firstCycle = displayCycles[0] || null;
 
-      const cycles = [0, 1, 2, 3].map(i => {
-        const sDate = addDays(today, i * interval);
-        const sc = calculateSchedule(crop, sDate, 'sow', roomTempC, lightEnv);
-        return { num: i + 1, ...sc };
-      });
+      const weekBarHtml = [1, 2, 3, 4].map(w => {
+        const on = pat.weeks.includes(w);
+        return `<div class="week-cell ${on ? 'active' : ''}"><span>第${w}週(${wdNames[weekday]})</span>${on ? '🥬 収穫あり' : (w === 4 && patKey === 'm3' ? '🧹 清掃・予備' : '— お休み')}</div>`;
+      }).join('');
 
       outEl.innerHTML = `
         <div class="proposal-box ${canRunOnRack ? '' : 'warn'}">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
-            <strong style="font-size:14px;">${crop.name} の周年ローテーション設計（${interval}日おきに ${qty}株 出荷）</strong>
+            <strong style="font-size:14px;">${crop.name}｜${pat.label}・各${qty}株（年${pat.perMonth * 12}回収穫）</strong>
             <span class="badge ${canRunOnRack ? 'badge-ok' : 'badge-warn'}">${canRunOnRack ? '学校の3段ラックで周年OK' : '株数やや過多・調整推奨'}</span>
           </div>
+
+          <div class="week-pattern-bar">${weekBarHtml}</div>
+          <div class="muted-text" style="font-size:11.5px; margin-bottom:8px;">${pat.note}</div>
+
           <div class="quant-grid" style="margin:8px 0;">
             <div class="quant-kpi">
-              <span>パネル上に同時必要な穴数</span>
-              <strong>${neededPanelHoles}穴（${panelBatchesConcurrent}回転分）</strong>
-              <small>適合ラック合計 ${compatibleTotalHoles}穴（月産目安 約${monthlyKg}kg）</small>
+              <span>ピーク時にパネルで必要な穴数</span>
+              <strong>${neededPanelHoles}穴（最大${maxPanelBatches}回同時）</strong>
+              <small>適合ラック計 ${compatibleTotalHoles}穴 ／ 月産目安 約${monthlyKg}kg</small>
             </div>
             <div class="quant-kpi">
-              <span>育苗箱で常に育てる株数</span>
-              <strong style="color:#2B6380;">${neededNurserySlots}株（${nurseryBatchesConcurrent}回分）</strong>
-              <small>${interval}日ごとに「播種箱」へ種まきを継続</small>
+              <span>育苗箱で同時に育てる株数</span>
+              <strong style="color:#2B6380;">${neededNurserySlots}株（最大${maxNurseryBatches}回同時）</strong>
+              <small>毎回 ${wdNames[weekday]}曜収穫に向けて逆算播種</small>
             </div>
           </div>
 
-          <div style="font-size:12px; font-weight:700; margin-top:6px;">向こう4回分のリレー栽培カレンダー（今日スタートの場合）</div>
+          <div style="font-size:12px; font-weight:700; margin-top:6px;">直近6回分の月・週別リレー日程（今から間に合う最短スタート）</div>
           <table class="relay-table">
             <thead>
-              <tr><th>回</th><th>①播種</th><th>②育苗移植</th><th>③定植予測</th><th>④収穫・出荷</th></tr>
+              <tr><th>出荷週</th><th>①播種</th><th>②育苗移植</th><th>③定植予測</th><th>④収穫(${wdNames[weekday]})</th></tr>
             </thead>
             <tbody>
-              ${cycles.map(cy => `
+              ${displayCycles.map(cy => `
                 <tr>
-                  <td><strong>第${cy.num}回</strong></td>
+                  <td><strong>${cy.month}月 第${cy.weekNum}週</strong></td>
                   <td>${formatJP(cy.sowDate)}</td>
                   <td style="color:#2B6380;">${cy.nurseryDays > 0 ? formatJP(cy.seedlingStart) : '直まき'}</td>
                   <td><strong>${formatJP(cy.transplantDate)}</strong></td>
@@ -1958,9 +2012,11 @@
             </tbody>
           </table>
 
-          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
-            <button type="button" class="btn btn-primary btn-sm" id="startYearRoundCycle1Btn">第1回目（今日播種・${qty}株）を育苗箱へ登録</button>
-          </div>
+          ${firstCycle ? `
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">
+              <button type="button" class="btn btn-primary btn-sm" id="startYearRoundCycle1Btn" data-yr-harv="${firstCycle.harvestDate}">最初の回（${firstCycle.month}月第${firstCycle.weekNum}週向け・播種${formatJP(firstCycle.sowDate)}）を育苗箱へ登録</button>
+            </div>
+          ` : ''}
         </div>
       `;
     }
@@ -3275,7 +3331,7 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('syncGasNowBtn').addEventListener('click', syncToGasNow);
 
     // Sale reverse & Year-round planner listeners
-    ['planCropSelect', 'planSaleDateInput', 'planIntervalSelect', 'planQtyInput', 'planRoomTempInput', 'planLightEnvSelect'].forEach(id => {
+    ['planCropSelect', 'planSaleDateInput', 'planIntervalSelect', 'planWeekdaySelect', 'planQtyInput', 'planRoomTempInput', 'planLightEnvSelect'].forEach(id => {
       document.getElementById(id)?.addEventListener('change', renderPlannerOutput);
       document.getElementById(id)?.addEventListener('input', renderPlannerOutput);
     });
@@ -3440,9 +3496,10 @@ function addEventOnce_(cal, title, dateStr) {
         const qty = Math.max(1, parseInt(document.getElementById('planQtyInput')?.value, 10) || 20);
         const rt = parseFloat(document.getElementById('planRoomTempInput')?.value) || 20;
         const le = document.getElementById('planLightEnvSelect')?.value || 'led_std';
-        const sched = e.target.id === 'reserveSaleToNurseryBtn'
-          ? calculateFromHarvestDate(crop, document.getElementById('planSaleDateInput')?.value || addDays(todayISO(), 40), rt, le)
-          : calculateSchedule(crop, todayISO(), 'sow', rt, le);
+        const targetHarv = e.target.id === 'reserveSaleToNurseryBtn'
+          ? (document.getElementById('planSaleDateInput')?.value || addDays(todayISO(), 40))
+          : (e.target.dataset.yrHarv || addDays(todayISO(), 40));
+        const sched = calculateFromHarvestDate(crop, targetHarv, rt, le);
         state.nurseryBatches = state.nurseryBatches || [];
         state.nurseryBatches.unshift({
           id: 'nur_' + Date.now(),

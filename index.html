@@ -281,13 +281,25 @@
               <label for="planSaleDateInput">販売会・出荷したい日（目標収穫日）</label>
               <input class="input" id="planSaleDateInput" type="date">
             </div>
-            <div class="field" id="planIntervalField" style="display:none;">
-              <label for="planIntervalSelect">周年出荷ペース（途切れず出荷）</label>
+            <div class="field full" id="planIntervalField" style="display:none;">
+              <label for="planIntervalSelect">毎月の収穫ペース（1ヶ月＝4週で設計）</label>
               <select class="select" id="planIntervalSelect">
-                <option value="7">毎週出荷（7日おきに播種）</option>
-                <option value="14" selected>隔週出荷（14日おきに播種）</option>
-                <option value="21">3週間おき（21日おきに播種）</option>
-                <option value="30">月1回出荷（30日おきに播種）</option>
+                <option value="m1">毎月1回（第1週に収穫・年12回）</option>
+                <option value="m2" selected>毎月2回（第1・第3週に収穫・年24回）</option>
+                <option value="m3">毎月3回（第1〜3週に必ず収穫／第4週は清掃・予備）</option>
+                <option value="m4">毎月4回＝毎週（第1〜4週すべて収穫／5週目は予備）</option>
+              </select>
+            </div>
+            <div class="field" id="planWeekdayField" style="display:none;">
+              <label for="planWeekdaySelect">収穫・出荷する曜日</label>
+              <select class="select" id="planWeekdaySelect">
+                <option value="1">月曜日</option>
+                <option value="2">火曜日</option>
+                <option value="3">水曜日</option>
+                <option value="4">木曜日</option>
+                <option value="5" selected>金曜日</option>
+                <option value="6">土曜日</option>
+                <option value="0">日曜日</option>
               </select>
             </div>
             <div class="field">
