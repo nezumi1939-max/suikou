@@ -11,7 +11,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=21">
+  <link rel="stylesheet" href="./styles.css?v=22">
 </head>
 <body>
   <!-- Welcome / Name & School PIN Gate -->
@@ -633,6 +633,14 @@
               <label for="adviceCropSelect">相談したい作物</label>
               <select class="select" id="adviceCropSelect"></select>
             </div>
+            <div class="field">
+              <label for="adviceTankSelect">対象タンク（水量連動）</label>
+              <select class="select" id="adviceTankSelect"></select>
+            </div>
+            <div class="field">
+              <label for="adviceTankVolInput">タンク水量 (L) ※追加量を自動計算</label>
+              <input class="input" id="adviceTankVolInput" type="number" step="1" min="1" max="500" value="20">
+            </div>
           </div>
 
           <div id="adviceCropQuickInfo" class="advice-summary-strip" style="margin-bottom:10px;"></div>
@@ -695,9 +703,9 @@
 
   <div class="toast" id="toast"></div>
 
-  <script src="./config.js?v=21"></script>
-  <script src="./data-bundle.js?v=21"></script>
-  <script src="./firebase-sync.js?v=21"></script>
-  <script src="./app.js?v=21"></script>
+  <script src="./config.js?v=22"></script>
+  <script src="./data-bundle.js?v=22"></script>
+  <script src="./firebase-sync.js?v=22"></script>
+  <script src="./app.js?v=22"></script>
 </body>
 </html>

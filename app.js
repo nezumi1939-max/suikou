@@ -3728,6 +3728,17 @@ function addEventOnce_(cal, title, dateStr) {
       aiTankSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
       if (prevT && getDevices().some(d => d.id === prevT)) aiTankSel.value = prevT;
     }
+    const advTankSel = document.getElementById('adviceTankSelect');
+    if (advTankSel) {
+      const prevAT = advTankSel.value;
+      advTankSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
+      if (prevAT && getDevices().some(d => d.id === prevAT)) advTankSel.value = prevAT;
+      const advDev = getDeviceById(advTankSel.value);
+      const advVolEl = document.getElementById('adviceTankVolInput');
+      if (advVolEl && advDev && document.activeElement !== advVolEl) {
+        advVolEl.value = getSavedTankVolume(advDev.tank_id);
+      }
+    }
     populateAdviceCropSelect(document.getElementById('adviceCropSearchInput')?.value || '');
     updateGeminiKeyUi();
   }
@@ -3776,15 +3787,113 @@ function addEventOnce_(cal, title, dateStr) {
     }).join('');
   }
 
+  function buildSymptomDoseBoxHtml(sym, crop, tankVolL) {
+    const v = Math.max(1, Number(tankVolL) || 20);
+    const fmt = (n) => (Math.round(n * 100) / 100).toString();
+    const fmtMgG = (mg) => mg >= 1000 ? `${fmt(mg / 1000)} g（${Math.round(mg)} mg）` : `${Math.round(mg)} mg`;
+
+    let title = '';
+    let fertName = '';
+    let amountMain = '';
+    let amountSub = '';
+    let tone = '';
+
+    switch (sym.id) {
+      case 'sym_fe_chlorosis':
+        title = `鉄（Fe）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚5号原液（3g/1000mL）';
+        amountMain = `${fmt(v * 8.3)} mL`;
+        amountSub = `本校基準：水1Lあたり 8.3 mL（まずはpHを5.8〜6.2へ調整し、改善しない場合に追加）`;
+        break;
+      case 'sym_b_def':
+        title = `ホウ素（B）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚5号原液（3g/1000mL）';
+        amountMain = `${fmt(v * 8.3)} mL（1回のみ）`;
+        amountSub = `本校基準：水1Lあたり 8.3 mL（※ホウ素は過剰症が出やすいため連続投入NG・pH 5.8〜6.2維持）`;
+        break;
+      case 'sym_mg_def':
+        title = `マグネシウム（Mg）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚6号原液（37.5g/1000mL）';
+        amountMain = `${fmt(v * 2.5)} mL`;
+        amountSub = `本校基準：水1Lあたり 2.5 mL（pHが5.5未満なら先にpH調整）`;
+        break;
+      case 'sym_k_def':
+        title = `カリウム（K）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚10号原液（64g/1000mL）';
+        amountMain = `${fmt(v * 2.5)} mL`;
+        amountSub = `本校基準：水1Lあたり 2.5 mL`;
+        break;
+      case 'sym_p_def':
+        title = `リン酸（P）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = 'ポリリン酸カリウム（固形）';
+        amountMain = fmtMgG(v * 60);
+        amountSub = `本校基準：水1Lあたり 60 mg（水温15℃未満だと吸えないため18〜22℃確保もセット）`;
+        break;
+      case 'sym_n_def':
+        title = `窒素（N）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = 'OATハウス S1号（75g/L）＋ 2号（100g/L）（比率 2：1）';
+        amountMain = `EC +300目安：S1号 ${fmt(v * 2.5)} mL ＋ 2号 ${fmt(v * 1.25)} mL`;
+        amountSub = `EC +600（大幅不足）なら S1号 ${fmt(v * 5)} mL ＋ 2号 ${fmt(v * 2.5)} mL ／ 正確な量は「養液・施肥」タブでEC入力して計算できます`;
+        break;
+      case 'sym_tipburn':
+        title = `カルシウム（Ca）欠乏・チップバーン対策（タンク水量 ${v}L 換算）`;
+        fertName = 'OATハウス 2号（100g/L・CaO 23%）を切らさない ＋ 送風・EC低下';
+        amountMain = `最優先：送風強化 ＋ EC 1000〜1300へ調整`;
+        amountSub = `※チップバーンはCa単肥の大量追加より「風＋EC適正化」が効きます。新液やN少量処方時は2号原液 ${fmt(v * 5)} mL（EC1200相当）を必ず確保`;
+        break;
+      case 'sym_ec_excess':
+        title = `肥料過多・EC過剰への対応（タンク水量 ${v}L 換算）`;
+        fertName = '肥料の追加は 0 mL（真水で希釈 または 全換水）';
+        amountMain = `追加肥料 0 mL（真水補充）`;
+        amountSub = `収穫前でNだけ抑えたい新液（EC1200相当）を作る場合：2号 ${fmt(v * 5)}mL・5号 ${fmt(v * 16.66)}mL・6号 ${fmt(v * 5)}mL・10号 ${fmt(v * 5)}mL・ポリリン酸K ${fmtMgG(v * 120)}`;
+        tone = 'warn';
+        break;
+      case 'sym_caterpillar': {
+        const isMizuna = crop && (crop.id.includes('mizuna') || crop.id.includes('shirona') || crop.name.includes('みずな') || crop.name.includes('水菜') || crop.name.includes('しろな'));
+        const isHerb = crop && (crop.category === 'ハーブ' || crop.family === 'シソ科');
+        const rateText = isHerb ? '10000倍（0.1g/L）' : isMizuna ? '5000倍（0.2g/L）' : '2500倍（0.4g/L）';
+        title = `チョウ目幼虫への本校農薬目安（散布水 1L あたり）`;
+        fertName = `スピノエース顆粒水和剤 ＋ 展着剤 アプローチBI`;
+        amountMain = `スピノエース ${rateText} ＋ アプローチBI 1.0 mL`;
+        amountSub = `※対象作物の登録適用・収穫前日数を必ず確認してください（散布水2Lなら各2倍）`;
+        break;
+      }
+      case 'sym_aphid': {
+        const ngCrop = crop && (crop.family === 'シソ科' || crop.id.includes('shungiku') || crop.category === 'ハーブ');
+        title = `アブラムシへの本校農薬目安（散布水 1L あたり）`;
+        fertName = ngCrop ? 'アディオン乳剤は使用不可（物理防除のみ）' : 'アディオン乳剤（2000倍）＋ 展着剤 アプローチBI';
+        amountMain = ngCrop ? '農薬使用不可（水洗い・粘着トラップ）' : 'アディオン 0.5 mL ＋ アプローチBI 1.0 mL';
+        amountSub = ngCrop
+          ? '本校マニュアル規定：シュンギク・ハーブ類はアディオン使用不可'
+          : 'レタス・アブラナ科全般使用可／シュンギク・ハーブ類使用不可（収穫前日数厳守）';
+        tone = ngCrop ? 'warn' : '';
+        break;
+      }
+      default:
+        return '';
+    }
+
+    return `
+      <div style="margin-bottom:10px; padding:11px 12px; border-radius:10px; border:1.5px solid ${tone === 'warn' ? '#C78A2D' : 'var(--brand)'}; background:${tone === 'warn' ? '#FFF8EC' : '#EDF6F0'};">
+        <div style="font-size:11px; font-weight:700; color:${tone === 'warn' ? '#8C5A1E' : 'var(--brand)'}; margin-bottom:4px;">★ ${title}</div>
+        <div style="font-size:12.5px; font-weight:700; color:var(--ink);">追加する資材：${fertName}</div>
+        <div style="font-size:17px; font-weight:800; color:${tone === 'warn' ? '#8C5A1E' : 'var(--brand)'}; margin:4px 0;">投入量：${amountMain}</div>
+        <div class="muted-text" style="font-size:11.5px;">${amountSub}</div>
+      </div>
+    `;
+  }
+
   function renderSymptomAdviceDetail() {
     const out = document.getElementById('symptomAdviceOutput');
     if (!out) return;
     const sym = SYMPTOM_ADVICE_DB.find(s => s.id === activeSymptomId);
     const crop = getCropById(document.getElementById('adviceCropSelect')?.value);
+    const tankVolL = Math.max(1, parseFloat(document.getElementById('adviceTankVolInput')?.value) || 20);
     if (!sym) {
-      out.innerHTML = `<div class="empty-state" style="padding:12px;">上の症状カードから当てはまりそうなものをタップすると、確実な原因と本校資材での対処法が表示されます。</div>`;
+      out.innerHTML = `<div class="empty-state" style="padding:12px;">上の症状カードから当てはまりそうなものをタップすると、欠乏要素・追加する肥料名・タンク水量（${tankVolL}L）に合わせた正確な投入量が表示されます。</div>`;
       return;
     }
+    const doseBoxHtml = buildSymptomDoseBoxHtml(sym, crop, tankVolL);
     const cropNote = crop
       ? `<div style="margin-bottom:8px; padding:8px 10px; border-radius:8px; background:rgba(43,76,59,0.06); font-size:12px;">
           <strong>${crop.name}（${crop.family}）の基準値：</strong>EC ${crop.ec_growth_ms} ／ pH ${crop.ph_range} ／ 適温 ${crop.temp_growth_c}℃ ／ 水温 ${crop.water_temp_c}℃<br>
@@ -3801,6 +3910,7 @@ function addEventOnce_(cal, title, dateStr) {
           <strong style="font-size:14px; color:var(--brand);">${sym.diag}</strong>
           <span class="badge badge-info">${sym.catLabel}</span>
         </div>
+        ${doseBoxHtml}
         ${cropNote}
         <div class="advice-section-box" style="margin-top:0;">
           <div class="advice-section-title">1. 原因のメカニズム</div>
@@ -3881,9 +3991,10 @@ function addEventOnce_(cal, title, dateStr) {
     const latestQuant = (state.quantLogs || []).find(l => l.tankId === dev?.tank_id);
     const model = loadGeminiModel();
 
+    const tankVolL = dev ? getSavedTankVolume(dev.tank_id) : 20;
     const envContext = [
       crop ? `対象作物: ${crop.name}（${crop.family}）／ 適正EC ${crop.ec_growth_ms} mS/cm ／ 適正pH ${crop.ph_range} ／ 適温 ${crop.temp_growth_c}℃ ／ 水温 ${crop.water_temp_c}℃` : '対象作物: 未指定',
-      dev ? `装置・タンク: ${dev.name}（${dev.tank_name}・ライト高${dev.height_limit_cm}cm）` : '',
+      dev ? `装置・タンク: ${dev.name}（${dev.tank_name}・水量 ${tankVolL}L・ライト高${dev.height_limit_cm}cm）` : `タンク水量: ${tankVolL}L`,
       latestNut ? `直近養液点検(${latestNut.date}): EC ${latestNut.ec} mS/cm / pH ${latestNut.ph} / 水温 ${latestNut.waterTemp}℃` : '',
       latestQuant ? `直近施肥ログ(${latestQuant.date}): EC ${latestQuant.ecNow} mS/cm / 投入 ${latestQuant.nowMl}` : '',
       memo ? `生徒・担当者のメモ: ${memo}` : ''
@@ -3894,7 +4005,11 @@ function addEventOnce_(cal, title, dateStr) {
 
 【学校の設備・資材マニュアル（厳守）】
 - 標準液肥：OATハウス S1号原液(75g/L・全微量要素配合済) ＋ OATハウス 2号原液(100g/L) を 2：1 で使用（EC1200相当＝水1LにS1号10mL＋2号5mL）
-- 欠乏時単肥追加（水1Lあたり）：鉄・微量要素＝大塚5号原液(3g/L) 8.3mL ／ Mg＝大塚6号原液(37.5g/L) 2.5mL ／ K＝大塚10号原液(64g/L) 2.5mL ／ P＝ポリリン酸カリウム固形 60mg
+- 欠乏時単肥追加（水1Lあたり → このタンク水量 ${tankVolL}L での実投入量を必ず計算して明記すること）：
+  ・鉄・微量要素＝大塚5号原液(3g/L) 8.3mL/L（${tankVolL}Lなら ${(tankVolL * 8.3).toFixed(1)}mL）
+  ・Mg＝大塚6号原液(37.5g/L) 2.5mL/L（${tankVolL}Lなら ${(tankVolL * 2.5).toFixed(1)}mL）
+  ・K＝大塚10号原液(64g/L) 2.5mL/L（${tankVolL}Lなら ${(tankVolL * 2.5).toFixed(1)}mL）
+  ・P＝ポリリン酸カリウム固形 60mg/L（${tankVolL}Lなら ${tankVolL * 60}mg）
 - 農薬基準（水1Lあたり）：展着剤アプローチBI 1mL ／ スピノエース顆粒水和剤(非結球アブラナ科2500倍 0.4g、水菜・大阪シロナ5000倍 0.2g、ハーブ10000倍 0.1g) ／ アディオン乳剤(2000倍 0.5mL・レタス・アブラナ科全般可、シュンギク・ハーブ類使用不可)
 - 絶対ルール：葉物野菜（レタス・小松菜・青梗菜・水菜など）に対して「摘芯」は絶対に提案しないこと。
 
@@ -3903,9 +4018,9 @@ ${envContext}
 
 【出力フォーマット（簡潔に4見出しで）】
 1. **写真・状況から読み取れる所見**
-2. **可能性の高い原因（上位2〜3つと根拠）**
+2. **可能性の高い原因・欠乏要素（上位2〜3つと根拠）**
 3. **現場ですぐ確認すべきチェック項目（EC・pH・水温・根・葉裏など）**
-4. **学校の資材を使った具体的な対処手順**`;
+4. **このタンク（${tankVolL}L）に追加すべき具体的な肥料名と正確な投入量（mL・g）・対処手順**`;
 
     const parts = [{ text: prompt }];
     if (aiPhotoBase64) {
@@ -3973,7 +4088,7 @@ ${envContext}
   function initEvents() {
     const now = new Date();
     const w = ['日', '月', '火', '水', '木', '金', '土'][now.getDay()];
-    document.getElementById('headerDateLabel').textContent = `${now.getMonth() + 1}月${now.getDate()}日(${w}) ・ v21`;
+    document.getElementById('headerDateLabel').textContent = `${now.getMonth() + 1}月${now.getDate()}日(${w}) ・ v22`;
     document.getElementById('layoutBaseDate').value = todayISO();
     document.getElementById('layoutGrowerInput').value = profile.name || '佐藤さん';
 
@@ -4177,6 +4292,22 @@ ${envContext}
     document.getElementById('adviceCropSelect')?.addEventListener('change', () => {
       renderAdviceCropQuickInfo();
       renderSymptomGrid();
+      renderSymptomAdviceDetail();
+    });
+    document.getElementById('adviceTankSelect')?.addEventListener('change', (e) => {
+      const advDev = getDeviceById(e.target.value);
+      const advVolEl = document.getElementById('adviceTankVolInput');
+      if (advDev && advVolEl) advVolEl.value = getSavedTankVolume(advDev.tank_id);
+      renderSymptomAdviceDetail();
+    });
+    document.getElementById('adviceTankVolInput')?.addEventListener('input', () => {
+      const advDev = getDeviceById(document.getElementById('adviceTankSelect')?.value);
+      const v = Math.max(1, parseFloat(document.getElementById('adviceTankVolInput')?.value) || 20);
+      if (advDev) {
+        state.tankVolumes = state.tankVolumes || {};
+        state.tankVolumes[advDev.tank_id] = v;
+        saveState(true);
+      }
       renderSymptomAdviceDetail();
     });
 
