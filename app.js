@@ -3490,10 +3490,7 @@ function addEventOnce_(cal, title, dateStr) {
     document.getElementById('openSettingsFromGasBtn').addEventListener('click', openSettingsModal);
   }
 
-  // ---------- TAB 5: AI PHOTO DIAGNOSIS (GEMINI) & VERIFIED SYMPTOM ADVICE ----------
-  const GEMINI_KEY_STORAGE = 'suiko_gemini_api_key_v1';
-  const GEMINI_MODEL_STORAGE = 'suiko_gemini_model_v1';
-
+  // ---------- TAB 5: SYMPTOM DIAGNOSIS & DEFICIENCY ADVICE (OFFLINE VERIFIED) ----------
   const SYMPTOM_ADVICE_DB = [
     {
       id: 'sym_tipburn',
@@ -3686,48 +3683,113 @@ function addEventOnce_(cal, title, dateStr) {
       checks: ['葉裏をスマホ拡大やルーペで観察（1mm未満の動く虫・黒い小点）', '室内が乾燥しすぎていないか'],
       schoolAction: '①発生株の隔離・葉裏の霧吹き洗浄（ハダニは水に弱い）＋青/黄粘着トラップ ②アザミウマ類は本校マニュアルのスピノエース等の登録適用・希釈倍率を確認のうえ散布。',
       ref: '各県病害虫防除所・本校農薬調製マニュアル'
+    },
+    {
+      id: 'sym_s_def',
+      cat: 'deficiency',
+      catLabel: '欠乏症',
+      look: '新葉全体が（葉脈も含めて）均一にうす緑〜黄緑になる',
+      diag: '硫黄（S）欠乏',
+      families: ['アブラナ科'],
+      cause: '窒素欠乏と見た目が似ていますが、窒素は下葉から、硫黄は新葉（若い葉）から葉脈ごと均一に黄化するのが決定的な違いです。小松菜・青梗菜などアブラナ科は硫黄要求量が高めです。',
+      checks: ['黄化が「新葉全体（葉脈も含む）」か確認（葉脈だけ緑なら鉄欠乏、下葉からなら窒素欠乏）', 'S1号・6号（硫酸苦土）が不足していないか'],
+      schoolAction: 'OATハウスS1号や大塚6号（硫酸マグネシウム）に硫黄が含まれます。ECが低い場合はS1号＋2号を補給、ECが十分なら大塚6号原液（2.5mL/L）で硫酸根も同時に補えます。',
+      ref: '農研機構・OATアグリオ栄養生理資料'
+    },
+    {
+      id: 'sym_mn_def',
+      cat: 'deficiency',
+      catLabel: '欠乏症',
+      look: '新葉の葉脈間が網目状に黄化し、細かい褐色の小斑点が出る',
+      diag: 'マンガン（Mn）欠乏',
+      families: ['all'],
+      cause: '鉄欠乏と非常に似ていますが、マンガン欠乏では網目状の黄化に加えて細かい褐色の壊死斑点が出やすいのが特徴です。高pH（6.8以上）で急激に吸収できなくなります。',
+      checks: ['pHが6.8以上に上がっていないか', '黄化部分に細かい茶色の点々が出ていないか（鉄欠乏は点々が出ず白っぽく黄化）'],
+      schoolAction: '①まずpHを5.8〜6.2へ調整 ②改善しなければ本校マニュアルどおり 大塚5号原液（3g/L・MnO 1.5%配合）を水1Lあたり 8.3mL 追加。',
+      ref: 'OATアグリオ・本校欠乏時単肥追加表'
+    },
+    {
+      id: 'sym_zn_def',
+      cat: 'deficiency',
+      catLabel: '欠乏症',
+      look: '新葉が極端に小さく細長い（小葉化・ロゼット状）',
+      diag: '亜鉛（Zn）欠乏',
+      families: ['all'],
+      cause: '高pH（6.8以上）やリン酸過剰の養液で亜鉛が吸収できなくなると、生長ホルモンの生成が落ちて新葉が細小さく縮みます。',
+      checks: ['pHが高すぎないか', 'リン酸（ポリリン酸K）を過剰に追加していないか'],
+      schoolAction: '①pHを5.8〜6.2へ調整 ②本校マニュアルどおり 大塚5号原液（3g/L・Zn配合）を水1Lあたり 8.3mL 追加（1回のみ）。',
+      ref: 'OATアグリオ・本校欠乏時単肥追加表'
+    },
+    {
+      id: 'sym_algae',
+      cat: 'env',
+      catLabel: '環境・藻',
+      look: 'スポンジ表面やパネル・タンク内に緑色の藻（アオコ）が出る',
+      diag: '緑藻・アオコの繁殖（光漏れ）',
+      families: ['all'],
+      cause: '養液にLED光が当たると必ず藻が発生します。藻は養分と酸素を奪い、pHを変動させ、キノコバエ（コバエ）の温床になります。',
+      checks: ['空き穴を塞がずに放置していないか', 'タンクのフタや配管の隙間から光が漏れていないか'],
+      schoolAction: '①空き穴にアルミホイルや遮光キャップをする ②タンク・パネルを遮光し、藻がひどい場合は洗浄して全換水（薬剤は使わず遮光が根本対策）。',
+      ref: '植物工場研究会・公設試水耕衛生管理指針'
+    },
+    {
+      id: 'sym_bolting',
+      cat: 'env',
+      catLabel: '環境・生育',
+      look: '株の中央から硬い花茎（つぼみ）が伸びて葉が苦い',
+      diag: '抽だい（とう立ち・花芽分化）',
+      families: ['キク科', 'アブラナ科'],
+      cause: 'レタス類は高温（25℃以上）や強光長日、アブラナ科は低温遭遇や収穫遅れ・乾燥ストレスで花芽が立ち、葉が硬く苦くなります。',
+      checks: ['収穫適期を過ぎて長く置きすぎていないか', '室温が高温（25℃以上）になっていないか'],
+      schoolAction: '抽だいした株は元に戻らないため速やかに収穫（または更新）。次回は室温管理（20℃前後）と予定・出荷タブの適期収穫を徹底してください。',
+      ref: 'タキイ種苗・農研機構 生理障害資料'
+    },
+    {
+      id: 'sym_fungus_gnat',
+      cat: 'pest',
+      catLabel: '害虫',
+      look: 'スポンジや株元の周りを小さな黒いコバエが飛ぶ',
+      diag: 'キノコバエ類（コバエ）',
+      families: ['all'],
+      cause: '湿ったスポンジに生えた緑藻や腐敗した根をエサにして繁殖し、白い透明な幼虫が幼苗の根や胚軸をかじって立ち枯れさせます。',
+      checks: ['スポンジ表面に緑色の藻がびっしり生えていないか', '根腐れ・枯れ葉がパネル上に残っていないか'],
+      schoolAction: '①黄色粘着トラップをパネル近くに設置 ②スポンジ表面の遮光（藻を絶つのが最大の対策） ③腐った根・枯れ葉の清掃と空き穴の遮光。',
+      ref: '各県病害虫防除所・水耕栽培衛生指針'
     }
   ];
 
+  // Precision multi-factor matching rules (part + visual signs + EC/pH/waterTemp + differential note)
+  const SYMPTOM_META = {
+    sym_tipburn:       { parts: ['new_leaf'], signs: ['edge_burn'], ecHigh: true, diff: '下葉のフチ枯れならK欠乏、新葉のフチ枯れならCa（チップバーン）です。' },
+    sym_fe_chlorosis:  { parts: ['new_leaf'], signs: ['interveinal_yellow'], phHigh: true, diff: '新葉で葉脈だけ緑なら鉄欠乏（高pHが主因）。下葉ならMg欠乏、新葉の葉脈ごと黄色ならS欠乏。' },
+    sym_n_def:         { parts: ['old_leaf', 'whole'], signs: ['uniform_yellow'], ecLow: true, diff: '下葉から全体が均一に黄化＝N欠乏。新葉から均一に黄化＝S欠乏。' },
+    sym_mg_def:        { parts: ['old_leaf'], signs: ['interveinal_yellow'], phLow: true, diff: '下葉の葉脈間だけ黄化＝Mg欠乏。新葉の葉脈間黄化＝Fe/Mn欠乏。' },
+    sym_k_def:         { parts: ['old_leaf'], signs: ['edge_burn'], ecLow: true, diff: '下葉のフチから枯れる＝K欠乏。新葉のフチ枯れ＝Caチップバーン。' },
+    sym_p_def:         { parts: ['old_leaf', 'whole'], signs: ['purple_dark'], tempLow: true, phHigh: true, diff: '低水温（15℃未満）で暗緑〜赤紫化するのが典型的なP欠乏サインです。' },
+    sym_b_def:         { parts: ['new_leaf'], signs: ['deformed_tip'], phHigh: true, diff: '生長点が黒変・奇形化。まずアザミウマ・ダニの食害でないかルーペ確認を。' },
+    sym_s_def:         { parts: ['new_leaf'], signs: ['uniform_yellow'], diff: '葉脈も含め新葉全体が均一に薄緑〜黄化（N欠乏は下葉、Fe欠乏は葉脈が緑のまま）。' },
+    sym_mn_def:        { parts: ['new_leaf'], signs: ['interveinal_yellow'], phHigh: true, diff: '鉄欠乏と似るが、網目状黄化の中に細かい褐色の点々（壊死斑）が出るのが違い。' },
+    sym_zn_def:        { parts: ['new_leaf'], signs: ['deformed_tip', 'interveinal_yellow'], phHigh: true, diff: '新葉が極端に細小さく縮む（小葉化）。高pHやP過剰で発生。' },
+    sym_ec_excess:     { parts: ['whole', 'new_leaf'], signs: ['dark_curl', 'wilt', 'edge_burn'], ecHigh: true, diff: '葉が濃緑・縮れ＋高ECなら浸透圧ストレス。根腐れと違い根自体は白〜薄茶のことも多い。' },
+    sym_root_rot:      { parts: ['root', 'whole'], signs: ['brown_root', 'wilt'], tempHigh: true, diff: '根が茶黒くヌメる＋水温24℃以上なら酸欠・ピシウム根腐れが最有力。' },
+    sym_bolting_leggy: { parts: ['whole'], signs: ['leggy'], diff: '光量不足・密植・高夜温で茎だけ細長く軟弱化。葉物には摘芯せず光と株間で改善。' },
+    sym_bolting:       { parts: ['new_leaf', 'whole'], signs: ['bolting'], tempHigh: true, diff: '中央から硬い花茎・つぼみが立つ。徒長と違い芯が硬く苦味が出る。' },
+    sym_algae:         { parts: ['root'], signs: ['algae_gnat'], diff: '光が当たるスポンジや空き穴が緑に変色。コバエ発生の直接原因。' },
+    sym_powdery_mildew:{ parts: ['whole', 'old_leaf'], signs: ['white_powder'], diff: '葉表にメリケン粉を振ったような白い粉（こすると取れる）。べと病は葉裏が中心。' },
+    sym_soft_rot:      { parts: ['root', 'old_leaf'], signs: ['soft_rot'], diff: '水浸状に溶けて悪臭がすれば軟腐病、灰色のカビがあれば灰色かび病。即隔離が鉄則。' },
+    sym_downy_mildew:  { parts: ['whole', 'old_leaf'], signs: ['white_powder'], diff: '葉脈に区切られた角ばった黄斑＋葉裏に白いカビが出るのがべと病の特徴。' },
+    sym_aphid:         { parts: ['pest', 'new_leaf'], signs: ['holes_insect'], diff: '葉裏や新芽に1〜2mmの虫とベタつき（甘露）。穴あき食害はチョウ目幼虫。' },
+    sym_caterpillar:   { parts: ['pest', 'whole'], signs: ['holes_insect'], diff: '不規則な食べ穴と黒い粒フン。葉裏や芯に小さな青虫・ヨトウムシが潜む。' },
+    sym_thrips_mites:  { parts: ['pest', 'new_leaf'], signs: ['silver_speck', 'deformed_tip'], diff: '白銀色のカスレ跡＋極小の黒い点（アザミウマ）または葉裏の赤点・糸（ハダニ）。' },
+    sym_fungus_gnat:   { parts: ['root', 'pest'], signs: ['algae_gnat', 'holes_insect'], diff: 'スポンジ周りの黒い小バエ。藻と過湿を断つのが根本解決。' }
+  };
+
+  let diagSelectedPart = 'any';
+  let diagSelectedSigns = new Set();
   let activeSymptomCat = 'all';
   let activeSymptomId = null;
-  let aiPhotoBase64 = null;
-
-  function loadGeminiKey() {
-    try { return localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch (e) { return ''; }
-  }
-  function loadGeminiModel() {
-    try { return localStorage.getItem(GEMINI_MODEL_STORAGE) || 'gemini-2.5-flash'; } catch (e) { return 'gemini-2.5-flash'; }
-  }
-
-  function updateGeminiKeyUi() {
-    const key = loadGeminiKey();
-    const model = loadGeminiModel();
-    const badge = document.getElementById('aiKeyStatusBadge');
-    const keyInput = document.getElementById('geminiApiKeyInput');
-    const modelSel = document.getElementById('geminiModelSelect');
-    if (badge) {
-      badge.textContent = key ? 'APIキー設定済' : 'APIキー未設定';
-      badge.className = `badge ${key ? 'badge-ok' : 'badge-warn'}`;
-    }
-    if (keyInput && document.activeElement !== keyInput) keyInput.value = key;
-    if (modelSel) modelSel.value = model;
-  }
 
   function populateDiagnoseSelectors() {
-    const all = getAllCrops();
-    const aiCropSel = document.getElementById('aiCropSelect');
-    if (aiCropSel) {
-      const prev = aiCropSel.value;
-      aiCropSel.innerHTML = all.map(c => `<option value="${c.id}">${c.name}（${c.family}）</option>`).join('');
-      if (prev && all.some(c => c.id === prev)) aiCropSel.value = prev;
-    }
-    const aiTankSel = document.getElementById('aiTankSelect');
-    if (aiTankSel) {
-      const prevT = aiTankSel.value;
-      aiTankSel.innerHTML = getDevices().map(d => `<option value="${d.id}">${d.name}（${d.tank_name}）</option>`).join('');
-      if (prevT && getDevices().some(d => d.id === prevT)) aiTankSel.value = prevT;
-    }
     const advTankSel = document.getElementById('adviceTankSelect');
     if (advTankSel) {
       const prevAT = advTankSel.value;
@@ -3740,7 +3802,6 @@ function addEventOnce_(cal, title, dateStr) {
       }
     }
     populateAdviceCropSelect(document.getElementById('adviceCropSearchInput')?.value || '');
-    updateGeminiKeyUi();
   }
 
   function populateAdviceCropSelect(query = '', forceId = null) {
@@ -3823,6 +3884,24 @@ function addEventOnce_(cal, title, dateStr) {
         amountMain = `${fmt(v * 2.5)} mL`;
         amountSub = `本校基準：水1Lあたり 2.5 mL`;
         break;
+      case 'sym_mn_def':
+        title = `マンガン（Mn）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚5号原液（3g/1000mL・MnO配合）';
+        amountMain = `${fmt(v * 8.3)} mL`;
+        amountSub = `本校基準：水1Lあたり 8.3 mL（まずpHを5.8〜6.2へ調整してから追加）`;
+        break;
+      case 'sym_zn_def':
+        title = `亜鉛（Zn）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚5号原液（3g/1000mL・Zn配合）';
+        amountMain = `${fmt(v * 8.3)} mL（1回のみ）`;
+        amountSub = `本校基準：水1Lあたり 8.3 mL（高pH・リン酸過多を先に是正）`;
+        break;
+      case 'sym_s_def':
+        title = `硫黄（S）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
+        fertName = '大塚6号原液（硫酸苦土 37.5g/L）または S1号＋2号補給';
+        amountMain = `EC十分なら6号 ${fmt(v * 2.5)} mL ／ EC低めならS1号 ${fmt(v * 2.5)}mL＋2号 ${fmt(v * 1.25)}mL`;
+        amountSub = `S1号・6号の硫酸塩から硫黄（S）が補給されます`;
+        break;
       case 'sym_p_def':
         title = `リン酸（P）欠乏への推奨追加肥料（タンク水量 ${v}L 換算）`;
         fertName = 'ポリリン酸カリウム（固形）';
@@ -3904,6 +3983,11 @@ function addEventOnce_(cal, title, dateStr) {
       ? `<div style="margin-top:6px; padding:7px 9px; border-radius:8px; background:#FDF0EE; color:#9C2B23; font-size:11.5px; font-weight:700;">⚠ 本校マニュアル注意：${crop.name}（シュンギク・ハーブ類）にはアディオン乳剤は使用不可です。水洗い・粘着トラップ等で対処してください。</div>`
       : '';
 
+    const symMeta = SYMPTOM_META[sym.id];
+    const diffBox = symMeta?.diff
+      ? `<div style="margin-bottom:8px; padding:7px 10px; border-radius:8px; background:#F0F6FA; border:1px solid rgba(43,99,128,0.2); font-size:11.5px;"><strong style="color:#2B6380;">似た症状との見分け方：</strong>${symMeta.diff}</div>`
+      : '';
+
     out.innerHTML = `
       <div class="proposal-box" style="margin-top:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
@@ -3911,6 +3995,7 @@ function addEventOnce_(cal, title, dateStr) {
           <span class="badge badge-info">${sym.catLabel}</span>
         </div>
         ${doseBoxHtml}
+        ${diffBox}
         ${cropNote}
         <div class="advice-section-box" style="margin-top:0;">
           <div class="advice-section-title">1. 原因のメカニズム</div>
@@ -3930,140 +4015,193 @@ function addEventOnce_(cal, title, dateStr) {
     `;
   }
 
-  function compressImageToBase64(file, maxSide = 1024, quality = 0.84) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('画像の読み込みに失敗しました'));
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('画像形式を変換できませんでした'));
-        img.onload = () => {
-          let w = img.width, h = img.height;
-          if (Math.max(w, h) > maxSide) {
-            if (w >= h) { h = Math.round((h * maxSide) / w); w = maxSide; }
-            else { w = Math.round((w * maxSide) / h); h = maxSide; }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w; canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', quality);
-          resolve({ dataUrl, base64: dataUrl.split(',')[1] });
-        };
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    });
+  // Parse user's natural Japanese symptom description into parts, signs, and embedded EC/pH/waterTemp values
+  function analyzeFreeTextSymptoms(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return { parts: [], signs: [], ecMs: null, phVal: null, tempVal: null, directIds: [], matchedLabels: [] };
+    const t = raw.normalize('NFKC').toLowerCase();
+    const parts = [];
+    const signs = [];
+    const directIds = [];
+    const matchedLabels = [];
+
+    if (/新葉|若い葉|新芽|生長点|成長点|芯|先端|上の方|上の葉/.test(t)) { parts.push('new_leaf'); matchedLabels.push('部位:新葉/芯'); }
+    if (/下葉|古い葉|外葉|下の葉|外側の葉/.test(t)) { parts.push('old_leaf'); matchedLabels.push('部位:下葉'); }
+    if (/根|株元|スポンジ|ウレタン|タンク|水の中/.test(t)) { parts.push('root'); matchedLabels.push('部位:根/株元'); }
+    if (/葉裏|虫|食害|かじ|穴|コバエ|ハエ|ダニ|アブラムシ|アザミウマ|青虫|ヨトウ/.test(t)) { parts.push('pest'); matchedLabels.push('部位:虫/葉裏'); }
+
+    if (/葉脈.*黄|黄.*葉脈|クロロシス|網目/.test(t)) { signs.push('interveinal_yellow'); matchedLabels.push('葉脈間黄化'); }
+    else if (/黄色|黄ば|黄化|色が薄|うす緑|薄緑|白っぽ|色あせ/.test(t)) {
+      signs.push('uniform_yellow');
+      if (/新葉|若い葉/.test(t)) signs.push('interveinal_yellow');
+      matchedLabels.push('黄化/薄緑');
+    }
+    if (/ふち|フチ|縁|先端が枯|先が茶|茶色く枯|焦げ|チップバーン|縁枯/.test(t)) { signs.push('edge_burn'); matchedLabels.push('フチ枯れ'); }
+    if (/紫|赤紫|赤っぽ|暗い緑|暗緑/.test(t)) { signs.push('purple_dark'); matchedLabels.push('暗緑/赤紫'); }
+    if (/濃い緑|濃緑|黒っぽ.*葉|縮れ|ちぢれ|丸ま|カール|肥料過多|濃い/.test(t)) { signs.push('dark_curl'); matchedLabels.push('濃緑/縮れ'); }
+    if (/奇形|小葉|止まる|芯止|黒変|細小/.test(t)) { signs.push('deformed_tip'); matchedLabels.push('芯の異常'); }
+    if (/しおれ|萎れ|ぐったり|元気がない|垂れ|水切れ/.test(t)) { signs.push('wilt'); matchedLabels.push('しおれ'); }
+    if (/茶色い根|黒い根|根.*茶|根.*黒|ぬめ|ヌメ|根腐|酸欠/.test(t)) { signs.push('brown_root'); matchedLabels.push('根の茶変/ヌメリ'); }
+    if (/徒長|ひょろ|間延び|細長|背が高|倒れ/.test(t)) { signs.push('leggy'); matchedLabels.push('徒長'); }
+    if (/抽だい|とう立|花茎|つぼみ|蕾|花が咲|苦い/.test(t)) { signs.push('bolting'); matchedLabels.push('抽だい'); }
+    if (/白い粉|うどんこ|カビ|かび|べと|斑点|角斑/.test(t)) { signs.push('white_powder'); matchedLabels.push('白い粉/カビ'); }
+    if (/腐|ドロ|どろ|悪臭|臭い|軟腐|水浸/.test(t)) { signs.push('soft_rot'); matchedLabels.push('腐敗/悪臭'); }
+    if (/穴|食べ|食害|かじ|フン|ふん|青虫|イモムシ|ヨトウ|アブラムシ|ベタ|べた/.test(t)) { signs.push('holes_insect'); matchedLabels.push('食害/害虫'); }
+    if (/かすれ|カスレ|銀|白い点|小点|クモ|糸|ハダニ|アザミウマ/.test(t)) { signs.push('silver_speck'); matchedLabels.push('白いカスレ/小点'); }
+    if (/藻|アオコ|コケ|こけ|緑色.*スポンジ|コバエ|小バエ|キノコバエ/.test(t)) { signs.push('algae_gnat'); matchedLabels.push('藻/コバエ'); }
+
+    // Direct keyword boost for explicit mentions
+    if (/チップバーン|カルシウム|ca欠/.test(t)) directIds.push('sym_tipburn');
+    if (/鉄欠|クロロシス/.test(t)) directIds.push('sym_fe_chlorosis');
+    if (/窒素|n欠/.test(t)) directIds.push('sym_n_def');
+    if (/マグネシウム|苦土|mg欠/.test(t)) directIds.push('sym_mg_def');
+    if (/カリウム|加里|k欠/.test(t)) directIds.push('sym_k_def');
+    if (/リン酸|燐酸|p欠/.test(t)) directIds.push('sym_p_def');
+    if (/ホウ素|ほう素|b欠/.test(t)) directIds.push('sym_b_def');
+    if (/マンガン|mn欠/.test(t)) directIds.push('sym_mn_def');
+    if (/亜鉛|zn欠/.test(t)) directIds.push('sym_zn_def');
+    if (/硫黄|s欠/.test(t)) directIds.push('sym_s_def');
+    if (/うどんこ/.test(t)) directIds.push('sym_powdery_mildew');
+    if (/べと病|白さび/.test(t)) directIds.push('sym_downy_mildew');
+    if (/軟腐|灰色かび|菌核/.test(t)) directIds.push('sym_soft_rot');
+    if (/アブラムシ/.test(t)) directIds.push('sym_aphid');
+    if (/コナガ|ヨトウ|アオムシ|青虫/.test(t)) directIds.push('sym_caterpillar');
+    if (/アザミウマ|ハダニ/.test(t)) directIds.push('sym_thrips_mites');
+    if (/コバエ|キノコバエ/.test(t)) directIds.push('sym_fungus_gnat');
+    if (/藻|アオコ/.test(t)) directIds.push('sym_algae');
+
+    // Auto-extract embedded EC / pH / water temp from free text
+    let ecMs = null, phVal = null, tempVal = null;
+    const phM = t.match(/ph\s*[:=：]?\s*(\d+(?:\.\d+)?)/);
+    if (phM) { phVal = parseFloat(phM[1]); matchedLabels.push(`文中pH:${phVal}`); }
+    const ecM = t.match(/ec\s*[:=：]?\s*(\d+(?:\.\d+)?)/);
+    if (ecM) { ecMs = parseOptionalEcMs(ecM[1]); matchedLabels.push(`文中EC:${Math.round(ecMs * 1000)}`); }
+    const wtM = t.match(/(?:水温|温度)\s*[:=：]?\s*(\d+(?:\.\d+)?)\s*(?:℃|度|c)?/);
+    if (wtM) { tempVal = parseFloat(wtM[1]); matchedLabels.push(`文中水温:${tempVal}℃`); }
+
+    return {
+      parts: [...new Set(parts)],
+      signs: [...new Set(signs)],
+      ecMs, phVal, tempVal,
+      directIds: [...new Set(directIds)],
+      matchedLabels: [...new Set(matchedLabels)]
+    };
   }
 
-  function escapeHtmlSafe(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  }
-
-  async function runGeminiPhotoDiagnosis() {
-    const out = document.getElementById('aiDiagnosisOutput');
+  function runDetailedDiagnosis() {
+    const out = document.getElementById('detailedDiagOutput');
     if (!out) return;
-    const apiKey = loadGeminiKey().trim();
-    if (!apiKey) {
-      const det = document.getElementById('aiKeyConfigDetails');
-      if (det) det.open = true;
-      out.innerHTML = `<div class="proposal-box warn" style="margin-top:10px; font-size:12.5px;">
-        <strong>Gemini APIキーが未設定です。</strong><br>
-        上の「Gemini 無料APIキーの設定」を開き、Google AI Studio で無料発行したキーを保存してからもう一度押してください。<br>
-        <span class="muted-text">※キーが今すぐ手元になくても、下の「パッと見・症状別アドバイス」はオフラインで今すぐ使えます。</span>
-      </div>`;
+    const crop = getCropById(document.getElementById('adviceCropSelect')?.value);
+    const tankVolL = Math.max(1, parseFloat(document.getElementById('adviceTankVolInput')?.value) || 20);
+    const freeText = (document.getElementById('diagFreeTextInput')?.value || '').trim();
+    const parsed = analyzeFreeTextSymptoms(freeText);
+
+    const ecInput = parseOptionalEcMs(document.getElementById('diagEcInput')?.value);
+    const phRaw = String(document.getElementById('diagPhInput')?.value ?? '').trim();
+    const phInput = phRaw ? parseFloat(phRaw) : null;
+    const tempRaw = String(document.getElementById('diagTempInput')?.value ?? '').trim();
+    const tempInput = tempRaw ? parseFloat(tempRaw) : null;
+
+    const ecMs = ecInput !== null ? ecInput : parsed.ecMs;
+    const phVal = Number.isFinite(phInput) ? phInput : parsed.phVal;
+    const tempVal = Number.isFinite(tempInput) ? tempInput : parsed.tempVal;
+
+    const effectiveParts = new Set(parsed.parts);
+    if (diagSelectedPart !== 'any') effectiveParts.add(diagSelectedPart);
+    const effectiveSigns = new Set([...diagSelectedSigns, ...parsed.signs]);
+
+    const hasInput = freeText.length > 0 || effectiveParts.size > 0 || effectiveSigns.size > 0 || ecMs !== null || Number.isFinite(phVal) || Number.isFinite(tempVal);
+    if (!hasInput) {
+      out.innerHTML = `<div class="muted-text" style="font-size:12px; margin-top:8px;">「今の作物の状態（文章入力）」「部位」「見た目の変化」「EC・pH・水温」のいずれかを1つ以上入れてから押してください。</div>`;
       return;
     }
 
-    const memo = (document.getElementById('aiMemoInput')?.value || '').trim();
-    if (!aiPhotoBase64 && !memo) {
-      showToast('写真を選ぶか、気になる症状メモを入力してください');
-      return;
-    }
+    const [cropEcMin, cropEcMax] = crop ? parseRange(crop.ec_growth_ms) : [1.0, 1.5];
+    const [cropWtMin, cropWtMax] = crop ? parseRange(crop.water_temp_c) : [18, 22];
 
-    const crop = getCropById(document.getElementById('aiCropSelect')?.value);
-    const dev = getDeviceById(document.getElementById('aiTankSelect')?.value);
-    const latestNut = (state.nutrientLogs || []).find(l => l.deviceId === dev?.id || l.tankName === dev?.tank_name);
-    const latestQuant = (state.quantLogs || []).find(l => l.tankId === dev?.tank_id);
-    const model = loadGeminiModel();
+    const envFlags = [];
+    if (Number.isFinite(phVal) && phVal >= 6.8) envFlags.push(`実測pH <strong>${phVal}</strong>（高め）→ 鉄・マンガン・ホウ素・亜鉛・リン酸が不溶化して吸収阻害が起きやすい状態です！まずpH 5.8〜6.2への調整が最優先。`);
+    if (Number.isFinite(phVal) && phVal <= 5.2) envFlags.push(`実測pH <strong>${phVal}</strong>（低め）→ マグネシウム・カルシウムの吸収阻害と根傷みが起きやすい状態です。`);
+    if (ecMs !== null && ecMs > cropEcMax + 0.2) envFlags.push(`実測EC <strong>${Math.round(ecMs * 1000)}</strong>（上限 ${Math.round(cropEcMax * 1000)} 超過）→ 塩類過剰ストレス・チップバーン誘発リスク大。`);
+    if (ecMs !== null && ecMs < cropEcMin - 0.15) envFlags.push(`実測EC <strong>${Math.round(ecMs * 1000)}</strong>（下限 ${Math.round(cropEcMin * 1000)} 未満）→ 養分不足（N・K等）の可能性大。`);
+    if (Number.isFinite(tempVal) && tempVal >= Math.max(24, cropWtMax + 2)) envFlags.push(`実測水温 <strong>${tempVal}℃</strong>（高温）→ 溶存酸素低下による根腐れ・しおれリスクが急上昇しています。`);
+    if (Number.isFinite(tempVal) && tempVal <= Math.min(15, cropWtMin - 2)) envFlags.push(`実測水温 <strong>${tempVal}℃</strong>（低温）→ リン酸（P）の吸収阻害・生育停滞が起きやすい状態です。`);
 
-    const tankVolL = dev ? getSavedTankVolume(dev.tank_id) : 20;
-    const envContext = [
-      crop ? `対象作物: ${crop.name}（${crop.family}）／ 適正EC ${crop.ec_growth_ms} mS/cm ／ 適正pH ${crop.ph_range} ／ 適温 ${crop.temp_growth_c}℃ ／ 水温 ${crop.water_temp_c}℃` : '対象作物: 未指定',
-      dev ? `装置・タンク: ${dev.name}（${dev.tank_name}・水量 ${tankVolL}L・ライト高${dev.height_limit_cm}cm）` : `タンク水量: ${tankVolL}L`,
-      latestNut ? `直近養液点検(${latestNut.date}): EC ${latestNut.ec} mS/cm / pH ${latestNut.ph} / 水温 ${latestNut.waterTemp}℃` : '',
-      latestQuant ? `直近施肥ログ(${latestQuant.date}): EC ${latestQuant.ecNow} mS/cm / 投入 ${latestQuant.nowMl}` : '',
-      memo ? `生徒・担当者のメモ: ${memo}` : ''
-    ].filter(Boolean).join('\n');
+    const scored = SYMPTOM_ADVICE_DB.map(sym => {
+      const m = SYMPTOM_META[sym.id] || { parts: [], signs: [] };
+      let score = 0;
+      const reasons = [];
 
-    const prompt = `あなたは日本の水耕栽培の学校（室内LED・噴霧式およびNFT装置）の専門指導員です。
-以下の条件と学校マニュアルを厳守し、確実な農学的根拠にもとづいて日本語で分かりやすく診断してください。曖昧な推測で断定せず、確認すべきポイントも明示してください。
+      if (parsed.directIds.includes(sym.id)) { score += 55; reasons.push('入力語と直接一致'); }
 
-【学校の設備・資材マニュアル（厳守）】
-- 標準液肥：OATハウス S1号原液(75g/L・全微量要素配合済) ＋ OATハウス 2号原液(100g/L) を 2：1 で使用（EC1200相当＝水1LにS1号10mL＋2号5mL）
-- 欠乏時単肥追加（水1Lあたり → このタンク水量 ${tankVolL}L での実投入量を必ず計算して明記すること）：
-  ・鉄・微量要素＝大塚5号原液(3g/L) 8.3mL/L（${tankVolL}Lなら ${(tankVolL * 8.3).toFixed(1)}mL）
-  ・Mg＝大塚6号原液(37.5g/L) 2.5mL/L（${tankVolL}Lなら ${(tankVolL * 2.5).toFixed(1)}mL）
-  ・K＝大塚10号原液(64g/L) 2.5mL/L（${tankVolL}Lなら ${(tankVolL * 2.5).toFixed(1)}mL）
-  ・P＝ポリリン酸カリウム固形 60mg/L（${tankVolL}Lなら ${tankVolL * 60}mg）
-- 農薬基準（水1Lあたり）：展着剤アプローチBI 1mL ／ スピノエース顆粒水和剤(非結球アブラナ科2500倍 0.4g、水菜・大阪シロナ5000倍 0.2g、ハーブ10000倍 0.1g) ／ アディオン乳剤(2000倍 0.5mL・レタス・アブラナ科全般可、シュンギク・ハーブ類使用不可)
-- 絶対ルール：葉物野菜（レタス・小松菜・青梗菜・水菜など）に対して「摘芯」は絶対に提案しないこと。
-
-【現在の栽培情報】
-${envContext}
-
-【出力フォーマット（簡潔に4見出しで）】
-1. **写真・状況から読み取れる所見**
-2. **可能性の高い原因・欠乏要素（上位2〜3つと根拠）**
-3. **現場ですぐ確認すべきチェック項目（EC・pH・水温・根・葉裏など）**
-4. **このタンク（${tankVolL}L）に追加すべき具体的な肥料名と正確な投入量（mL・g）・対処手順**`;
-
-    const parts = [{ text: prompt }];
-    if (aiPhotoBase64) {
-      parts.push({ inline_data: { mime_type: 'image/jpeg', data: aiPhotoBase64 } });
-    }
-
-    const btn = document.getElementById('runAiDiagnosisBtn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Gemini AI が診断中…'; }
-    out.innerHTML = `<div class="proposal-box" style="margin-top:10px; font-size:12.5px;">写真を解析しています…（数秒かかります）</div>`;
-
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.25, maxOutputTokens: 1800 }
-        })
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error?.message || `HTTP ${res.status}`);
+      if (effectiveParts.size > 0) {
+        const partHit = [...effectiveParts].some(p => m.parts.includes(p));
+        if (partHit) { score += 32; reasons.push('発生部位が一致'); }
+        else { score -= 12; }
       }
-      const replyText = (json?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('\n').trim();
-      if (!replyText) throw new Error('AIから回答テキストが返りませんでした');
-      out.innerHTML = `
-        <div class="ai-result-box">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; border-bottom:1px solid rgba(43,76,59,0.15); padding-bottom:6px;">
-            <strong style="font-size:13.5px;">Gemini AI 診断結果（${crop ? crop.name : '作物'}）</strong>
-            <span class="badge badge-ok">${model}</span>
-          </div>
-          <div>${escapeHtmlSafe(replyText)}</div>
-        </div>
-      `;
-    } catch (err) {
-      out.innerHTML = `<div class="proposal-box warn" style="margin-top:10px; font-size:12.5px;">
-        <strong>AI診断エラー：</strong>${escapeHtmlSafe(err.message)}<br>
-        <span class="muted-text">APIキーの貼り付け間違い・無料枠の一時制限・通信環境をご確認ください（モデルを「Gemini 2.0 Flash」へ切り替えて再試行することもできます）。</span>
-      </div>`;
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Gemini AI で診断する'; }
+      let signHits = 0;
+      effectiveSigns.forEach(sg => {
+        if (m.signs.includes(sg)) { score += 36; signHits++; }
+      });
+      if (signHits > 0) reasons.push(`見た目サイン ${signHits}件一致`);
+
+      if (crop && sym.families.includes(crop.family)) { score += 10; reasons.push(`${crop.family}で発生しやすい`); }
+
+      if (Number.isFinite(phVal)) {
+        if (phVal >= 6.8 && m.phHigh) { score += 26; reasons.push(`高pH(${phVal})と強く一致`); }
+        if (phVal <= 5.2 && m.phLow)  { score += 26; reasons.push(`低pH(${phVal})と強く一致`); }
+      }
+      if (ecMs !== null) {
+        if (ecMs > cropEcMax + 0.15 && m.ecHigh) { score += 26; reasons.push(`高EC(${Math.round(ecMs * 1000)})と強く一致`); }
+        if (ecMs < cropEcMin - 0.1  && m.ecLow)  { score += 24; reasons.push(`低EC(${Math.round(ecMs * 1000)})と強く一致`); }
+      }
+      if (Number.isFinite(tempVal)) {
+        if (tempVal >= 24 && m.tempHigh) { score += 26; reasons.push(`高水温(${tempVal}℃)と強く一致`); }
+        if (tempVal <= 15 && m.tempLow)  { score += 26; reasons.push(`低水温(${tempVal}℃)と強く一致`); }
+      }
+      return { sym, meta: m, score, reasons };
+    }).filter(x => x.score > 10).sort((a, b) => b.score - a.score).slice(0, 3);
+
+    if (!scored.length) {
+      out.innerHTML = `<div class="muted-text" style="font-size:12px; margin-top:8px;">入力された言葉だけでは候補を絞りきれませんでした。「②部位」「③見た目の変化」をタップするか、下の「これかな？」全22症状一覧から選んでみてください。</div>`;
+      return;
     }
+
+    const maxScore = Math.max(45, scored[0].score);
+    const parsedStrip = parsed.matchedLabels.length
+      ? `<div class="muted-text" style="font-size:11px; margin-top:8px;">入力文から検出：${parsed.matchedLabels.join(' ・ ')}</div>`
+      : '';
+    const envHtml = envFlags.length
+      ? `<div style="margin:8px 0; padding:8px 10px; border-radius:8px; background:#FFF8EC; border:1px solid rgba(199,138,45,0.35); font-size:11.5px; display:flex; flex-direction:column; gap:3px;">
+          <strong style="color:#8C5A1E;">実測数値からの優先アラート：</strong>
+          ${envFlags.map(f => `<div>・${f}</div>`).join('')}
+        </div>`
+      : '';
+
+    out.innerHTML = `
+      ${parsedStrip}
+      ${envHtml}
+      <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+        ${scored.map((item, idx) => {
+          const pct = Math.min(98, Math.max(42, Math.round((item.score / maxScore) * (idx === 0 ? 94 : 88))));
+          const doseHtml = idx === 0 ? buildSymptomDoseBoxHtml(item.sym, crop, tankVolL) : '';
+          return `
+            <div style="padding:10px 11px; border-radius:10px; background:#fff; border:1px solid ${idx === 0 ? 'var(--brand)' : 'var(--border)'};">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                <strong style="font-size:13.5px; color:${idx === 0 ? 'var(--brand)' : 'var(--ink)'};">第${idx + 1}候補：${item.sym.diag}</strong>
+                <span class="badge ${idx === 0 ? 'badge-ok' : 'badge-info'}">一致度 約${pct}%</span>
+              </div>
+              <div class="muted-text" style="font-size:11.5px; margin-bottom:5px;">
+                根拠：${item.reasons.join(' ／ ') || item.sym.look}
+              </div>
+              ${item.meta.diff ? `<div style="font-size:11.5px; color:#2B6380; margin-bottom:6px;"><strong>見分け方：</strong>${item.meta.diff}</div>` : ''}
+              ${doseHtml}
+              <button type="button" class="btn btn-secondary btn-sm" data-symptom-id="${item.sym.id}">この候補の詳しい対処・投入量を開く</button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
   }
 
   // ---------- Master Render ----------
@@ -4088,7 +4226,7 @@ ${envContext}
   function initEvents() {
     const now = new Date();
     const w = ['日', '月', '火', '水', '木', '金', '土'][now.getDay()];
-    document.getElementById('headerDateLabel').textContent = `${now.getMonth() + 1}月${now.getDate()}日(${w}) ・ v22`;
+    document.getElementById('headerDateLabel').textContent = `${now.getMonth() + 1}月${now.getDate()}日(${w}) ・ v24`;
     document.getElementById('layoutBaseDate').value = todayISO();
     document.getElementById('layoutGrowerInput').value = profile.name || '佐藤さん';
 
@@ -4232,60 +4370,7 @@ ${envContext}
     document.getElementById('schoolCustomEcInput')?.addEventListener('input', renderSchoolManualCalc);
     document.getElementById('schoolChemWaterLInput')?.addEventListener('input', renderSchoolManualCalc);
 
-    // Tab 5: AI Photo Diagnosis & Symptom Advice listeners
-    document.getElementById('saveGeminiKeyBtn')?.addEventListener('click', () => {
-      const k = (document.getElementById('geminiApiKeyInput')?.value || '').trim();
-      const m = document.getElementById('geminiModelSelect')?.value || 'gemini-2.5-flash';
-      try {
-        localStorage.setItem(GEMINI_KEY_STORAGE, k);
-        localStorage.setItem(GEMINI_MODEL_STORAGE, m);
-      } catch (e) {}
-      updateGeminiKeyUi();
-      showToast(k ? 'Gemini APIキーをこの端末に保存しました' : 'APIキーを空にしました');
-    });
-    document.getElementById('clearGeminiKeyBtn')?.addEventListener('click', () => {
-      try { localStorage.removeItem(GEMINI_KEY_STORAGE); } catch (e) {}
-      updateGeminiKeyUi();
-      showToast('保存済みのAPIキーを削除しました');
-    });
-    document.getElementById('geminiModelSelect')?.addEventListener('change', (e) => {
-      try { localStorage.setItem(GEMINI_MODEL_STORAGE, e.target.value); } catch (err) {}
-    });
-    const triggerPhotoPick = () => document.getElementById('aiPhotoInput')?.click();
-    document.getElementById('aiPhotoDropzone')?.addEventListener('click', triggerPhotoPick);
-    document.getElementById('aiChangePhotoBtn')?.addEventListener('click', triggerPhotoPick);
-    document.getElementById('aiClearPhotoBtn')?.addEventListener('click', () => {
-      aiPhotoBase64 = null;
-      const inp = document.getElementById('aiPhotoInput');
-      if (inp) inp.value = '';
-      const wrap = document.getElementById('aiPhotoPreviewWrap');
-      const acts = document.getElementById('aiPhotoActions');
-      const dz = document.getElementById('aiPhotoDropzone');
-      if (wrap) wrap.style.display = 'none';
-      if (acts) acts.style.display = 'none';
-      if (dz) dz.style.display = 'block';
-    });
-    document.getElementById('aiPhotoInput')?.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const res = await compressImageToBase64(file);
-        aiPhotoBase64 = res.base64;
-        const img = document.getElementById('aiPhotoPreviewImg');
-        const wrap = document.getElementById('aiPhotoPreviewWrap');
-        const acts = document.getElementById('aiPhotoActions');
-        const dz = document.getElementById('aiPhotoDropzone');
-        if (img) img.src = res.dataUrl;
-        if (wrap) wrap.style.display = 'flex';
-        if (acts) acts.style.display = 'flex';
-        if (dz) dz.style.display = 'none';
-        showToast('写真を読み込みました！「Gemini AI で診断する」を押してください');
-      } catch (err) {
-        showToast('写真の読み込みに失敗しました：' + err.message);
-      }
-    });
-    document.getElementById('runAiDiagnosisBtn')?.addEventListener('click', runGeminiPhotoDiagnosis);
-
+    // Tab 5: Symptom Diagnosis & Deficiency Advice listeners
     document.getElementById('adviceCropSearchInput')?.addEventListener('input', (e) => {
       populateAdviceCropSelect(e.target.value);
     });
@@ -4309,6 +4394,27 @@ ${envContext}
         saveState(true);
       }
       renderSymptomAdviceDetail();
+      if (document.getElementById('detailedDiagOutput')?.innerHTML.trim()) runDetailedDiagnosis();
+    });
+    document.getElementById('diagPullLatestBtn')?.addEventListener('click', () => {
+      const dev = getDeviceById(document.getElementById('adviceTankSelect')?.value);
+      const latestNut = (state.nutrientLogs || []).find(l => l.deviceId === dev?.id || l.tankName === dev?.tank_name);
+      const latestQuant = (state.quantLogs || []).find(l => l.tankId === dev?.tank_id);
+      const ecSrc = latestNut?.ec ?? latestQuant?.ecNow ?? null;
+      if (ecSrc != null) document.getElementById('diagEcInput').value = Math.round(ecSrc * 1000);
+      if (latestNut?.ph != null) document.getElementById('diagPhInput').value = latestNut.ph;
+      if (latestNut?.waterTemp != null) document.getElementById('diagTempInput').value = latestNut.waterTemp;
+      showToast(ecSrc != null || latestNut ? '直近ログの数値を読み込みました' : 'このタンクの点検ログがまだありません');
+    });
+    document.getElementById('runDetailedDiagBtn')?.addEventListener('click', runDetailedDiagnosis);
+    document.getElementById('clearDetailedDiagBtn')?.addEventListener('click', () => {
+      diagSelectedPart = 'any';
+      diagSelectedSigns.clear();
+      document.querySelectorAll('#diagPartChips .chip').forEach(ch => ch.classList.toggle('active', ch.dataset.diagPart === 'any'));
+      document.querySelectorAll('#diagSignChips .chip').forEach(ch => ch.classList.remove('active'));
+      ['diagFreeTextInput', 'diagEcInput', 'diagPhInput', 'diagTempInput'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+      const out = document.getElementById('detailedDiagOutput');
+      if (out) out.innerHTML = '';
     });
 
     // 3D Rack pointer drag rotation (mouse + touch)
@@ -4402,6 +4508,22 @@ ${envContext}
         const dEl = document.getElementById('quantDaysInput');
         if (dEl) dEl.value = qDayBtn.dataset.setQuantDays;
         runQuantitativeCalc(false);
+        return;
+      }
+
+      const diagPartBtn = e.target.closest('[data-diag-part]');
+      if (diagPartBtn) {
+        diagSelectedPart = diagPartBtn.dataset.diagPart;
+        document.querySelectorAll('#diagPartChips .chip').forEach(ch => ch.classList.toggle('active', ch === diagPartBtn));
+        return;
+      }
+
+      const diagSignBtn = e.target.closest('[data-diag-sign]');
+      if (diagSignBtn) {
+        const sg = diagSignBtn.dataset.diagSign;
+        if (diagSelectedSigns.has(sg)) diagSelectedSigns.delete(sg);
+        else diagSelectedSigns.add(sg);
+        diagSignBtn.classList.toggle('active', diagSelectedSigns.has(sg));
         return;
       }
 
