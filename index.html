@@ -133,9 +133,12 @@
           <div>
             <div class="section-eyebrow">OPTIMAL PLACEMENT</div>
             <h1 class="section-title">装置の最適配置シミュレーター</h1>
-            <p class="section-sub">実物3段ラックで現実的に育つ品目から、株間・高さ・タンク系統を自動判定</p>
+            <p class="section-sub">実物3段ラックで現実的に育つ品目から、希望株数・株間・高さ・精密な定植日を自動計算</p>
           </div>
-          <button class="btn btn-secondary btn-sm" id="addDeviceBtn">＋ 装置追加</button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-soft btn-sm" id="addCustomCropBtn">＋ 品種追加</button>
+            <button class="btn btn-secondary btn-sm" id="addDeviceBtn">＋ 装置追加</button>
+          </div>
         </div>
 
         <div class="segment-row" id="deviceSwitcher"></div>
@@ -218,6 +221,18 @@
               <label for="layoutBaseDate">日付</label>
               <input class="input" id="layoutBaseDate" type="date">
             </div>
+            <div class="field">
+              <label for="layoutRoomTempInput">育苗・栽培室の平均室温 (℃) <span style="font-weight:400; color:var(--brand-mid);">定植予測に反映</span></label>
+              <input class="input" id="layoutRoomTempInput" type="number" step="0.5" min="10" max="32" value="20">
+            </div>
+            <div class="field">
+              <label for="layoutLightEnvSelect">育苗の光環境（定植日の精度補正）</label>
+              <select class="select" id="layoutLightEnvSelect">
+                <option value="led_std">LED標準（16時間・PPFD 150〜220）</option>
+                <option value="led_high">強光LED・高DLI（18時間・生育早め）</option>
+                <option value="weak">やや弱光・窓際（生育ゆっくり）</option>
+              </select>
+            </div>
           </div>
 
           <div style="display:flex; gap:8px; margin-top:14px;">
@@ -285,53 +300,7 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 4: ENCYCLOPEDIA ==================== -->
-      <section class="tab-panel" id="tab-crops">
-        <div class="section-head">
-          <div>
-            <div class="section-eyebrow">HYDROPONIC CATALOG</div>
-            <h1 class="section-title" id="dbTitleHeading">栽培できる野菜図鑑</h1>
-            <p class="section-sub">1段目噴霧式（高22cm）・2〜3段目NFT（高25cm）で育つ品目のみ厳選</p>
-          </div>
-          <button class="btn btn-primary btn-sm" id="addCustomCropBtn">＋ 品種を追加</button>
-        </div>
-
-        <div class="card" style="padding:12px;">
-          <div class="search-wrap">
-            <span class="search-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-            <input class="input" id="dbSearchInput" type="text" placeholder="ひらがな・カタカナ・漢字OK（例：こまつな、小松菜、わさび、青梗菜、苺、レタス…）">
-            <button type="button" class="search-clear-btn" id="dbSearchClearBtn" aria-label="検索をクリア">×</button>
-          </div>
-          <div class="quick-keyword-row" id="dbQuickKeywords">
-            <button type="button" class="quick-kw" data-db-kw="レタス">レタス</button>
-            <button type="button" class="quick-kw" data-db-kw="フリル">フリル</button>
-            <button type="button" class="quick-kw" data-db-kw="小松菜">小松菜</button>
-            <button type="button" class="quick-kw" data-db-kw="ほうれん草">ほうれん草</button>
-            <button type="button" class="quick-kw" data-db-kw="わさび菜">わさび菜</button>
-            <button type="button" class="quick-kw" data-db-kw="チンゲン菜">チンゲン菜</button>
-            <button type="button" class="quick-kw" data-db-kw="水菜">水菜</button>
-            <button type="button" class="quick-kw" data-db-kw="バジル">バジル</button>
-            <button type="button" class="quick-kw" data-db-kw="いちご">いちご</button>
-            <button type="button" class="quick-kw" data-db-kw="ベビー">ベビーリーフ</button>
-          </div>
-        </div>
-
-        <div class="chip-scroll" id="dbFilterChips"></div>
-
-        <div class="catalog-toolbar">
-          <span class="muted-text" id="dbResultCount">101件表示</span>
-          <select class="sort-select" id="dbSortSelect" aria-label="並び替え">
-            <option value="recommended">おすすめ順</option>
-            <option value="fast">収穫が早い順</option>
-            <option value="short">草丈が低い順（高さ余裕）</option>
-            <option value="kana">あいうえお順</option>
-          </select>
-        </div>
-
-        <div class="crop-grid" id="cropCardGrid"></div>
-      </section>
-
-      <!-- ==================== TAB 5: ADVICE & NUTRIENT CHECK ==================== -->
+      <!-- ==================== TAB 4: ADVICE & NUTRIENT CHECK ==================== -->
       <section class="tab-panel" id="tab-advice">
         <div class="section-head">
           <div>
@@ -501,10 +470,6 @@
       <button class="nav-btn" data-tab="schedule">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
         <span>予定・出荷</span>
-      </button>
-      <button class="nav-btn" data-tab="crops">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-        <span>野菜図鑑</span>
       </button>
       <button class="nav-btn" data-tab="advice">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2a7 7 0 0 1 5 11.9V17H7v-3.1A7 7 0 0 1 12 2z"/><path d="M9 21h6"/></svg>

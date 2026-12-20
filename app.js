@@ -303,8 +303,8 @@
     // Plant spacing (株間: horizontal along row) & Row spacing (条間: vertical between rows)
     if (mode === 'dense') {
       return {
-        plantSpacingCm: pMin,
-        rowSpacingCm: Math.max(pMin, Math.round((pMin + 1) * 10) / 10)
+        plantSpacingCm: Math.max(6, Math.round((pMin - 1) * 10) / 10),
+        rowSpacingCm: Math.max(6, Math.round((pMin - 1) * 10) / 10)
       };
     }
     const stdPlant = Math.round(((pMin + pMax) / 2) * 10) / 10;
@@ -316,7 +316,7 @@
     const occupiedMap = getOccupiedHoleMap(device.id);
     const occupiedList = Object.values(occupiedMap).map(item => {
       const oc = getCropById(item.batch.cropId);
-      const sp = oc ? getRecommendedSpacing(oc, 'dense') : { plantSpacingCm: 12, rowSpacingCm: 12 };
+      const sp = oc ? getRecommendedSpacing(oc, 'dense') : { plantSpacingCm: 10, rowSpacingCm: 10 };
       return { row: item.row, col: item.col, plantSpacingCm: sp.plantSpacingCm, rowSpacingCm: sp.rowSpacingCm };
     });
 
@@ -336,59 +336,178 @@
       const p2 = holePositionCm(device, h2.row, h2.col);
       const dx = Math.abs(p1.x - p2.x);
       const dy = Math.abs(p1.y - p2.y);
-      const effX = Math.max(1, sx - 0.4);
-      const effY = Math.max(1, sy - 0.4);
-      // Elliptic clearance: horizontal >= 株間, vertical >= 条間, staggered smoothly accounts for both!
+      const effX = Math.max(0.5, sx - 0.4);
+      const effY = Math.max(0.5, sy - 0.4);
       return ((dx * dx) / (effX * effX) + (dy * dy) / (effY * effY)) >= 0.98;
     }
 
-    function canPlace(cand, placed) {
-      for (const occ of occupiedList) {
-        const reqX = (targetPlantCm + occ.plantSpacingCm) / 2;
-        const reqY = (targetRowCm + occ.rowSpacingCm) / 2;
-        if (!hasClearance(cand, occ, reqX, reqY)) return false;
+    function solveWithSpacing(sx, sy, respectOccupiedScale = 1.0) {
+      function canPlace(cand, placed) {
+        if (respectOccupiedScale > 0) {
+          for (const occ of occupiedList) {
+            const reqX = ((sx + occ.plantSpacingCm) / 2) * respectOccupiedScale;
+            const reqY = ((sy + occ.rowSpacingCm) / 2) * respectOccupiedScale;
+            if (!hasClearance(cand, occ, reqX, reqY)) return false;
+          }
+        }
+        for (const p of placed) {
+          if (!hasClearance(cand, p, sx, sy)) return false;
+        }
+        return true;
       }
-      for (const p of placed) {
-        if (!hasClearance(cand, p, targetPlantCm, targetRowCm)) return false;
+
+      const strats = [
+        () => {
+          const placed = [];
+          const ord = [...allEmpty].sort((a, b) => ((a.row + a.col) % 2) - ((b.row + b.col) % 2) || a.row - b.row || a.col - b.col);
+          for (const h of ord) if (canPlace(h, placed)) placed.push(h);
+          return { name: '千鳥配置（株間×条間 最適互い違い）', holes: placed };
+        },
+        () => {
+          const placed = [];
+          const ord = [...allEmpty].sort((a, b) => ((a.row + a.col + 1) % 2) - ((b.row + b.col + 1) % 2) || a.row - b.row || a.col - b.col);
+          for (const h of ord) if (canPlace(h, placed)) placed.push(h);
+          return { name: '千鳥配置（逆位相）', holes: placed };
+        },
+        () => {
+          const placed = [];
+          const ord = [...allEmpty].sort((a, b) => a.col - b.col || a.row - b.row);
+          for (const h of ord) if (canPlace(h, placed)) placed.push(h);
+          return { name: '列優先・均等配置', holes: placed };
+        },
+        () => {
+          const placed = [];
+          for (const h of allEmpty) if (canPlace(h, placed)) placed.push(h);
+          return { name: '格子配置（株間×条間 整列）', holes: placed };
+        }
+      ];
+
+      let bestLocal = { name: '千鳥配置', holes: [] };
+      for (const fn of strats) {
+        const res = fn();
+        if (res.holes.length > bestLocal.holes.length) bestLocal = res;
       }
-      return true;
+      return bestLocal;
     }
 
-    const strategies = [
-      () => {
-        const placed = [];
-        const ord = [...allEmpty].sort((a, b) => ((a.row + a.col) % 2) - ((b.row + b.col) % 2) || a.row - b.row || a.col - b.col);
-        for (const h of ord) if (canPlace(h, placed)) placed.push(h);
-        return { name: '千鳥配置（株間×条間 最適互い違い）', holes: placed };
-      },
-      () => {
-        const placed = [];
-        const ord = [...allEmpty].sort((a, b) => ((a.row + a.col + 1) % 2) - ((b.row + b.col + 1) % 2) || a.row - b.row || a.col - b.col);
-        for (const h of ord) if (canPlace(h, placed)) placed.push(h);
-        return { name: '千鳥配置（逆位相）', holes: placed };
-      },
-      () => {
-        const placed = [];
-        const ord = [...allEmpty].sort((a, b) => a.col - b.col || a.row - b.row);
-        for (const h of ord) if (canPlace(h, placed)) placed.push(h);
-        return { name: '列優先・均等配置', holes: placed };
-      },
-      () => {
-        const placed = [];
-        for (const h of allEmpty) if (canPlace(h, placed)) placed.push(h);
-        return { name: '格子配置（株間×条間 整列）', holes: placed };
+    // Greedy Max-Min Distance Dispersion: guarantees placing EXACTLY `need` holes as evenly spread as possible
+    function pickMaxMinDispersed(need, seedHoles) {
+      const targetN = Math.min(need, allEmpty.length);
+      const chosen = [];
+      const chosenKeys = new Set();
+      // Start with evenly distributed subset of seedHoles if available, or farthest from occupied
+      for (const h of seedHoles) {
+        if (chosen.length >= targetN) break;
+        const k = `${h.row}-${h.col}`;
+        if (!chosenKeys.has(k)) { chosen.push(h); chosenKeys.add(k); }
       }
-    ];
-
-    let best = { name: '千鳥配置', holes: [] };
-    for (const fn of strategies) {
-      const res = fn();
-      if (res.holes.length > best.holes.length) best = res;
+      if (chosen.length === 0 && allEmpty.length > 0) {
+        // Pick first hole farthest from occupied (or top-left corner)
+        let bestFirst = allEmpty[0];
+        let bestDist = -1;
+        for (const cand of allEmpty) {
+          if (occupiedList.length === 0) { bestFirst = cand; break; }
+          let minD = Infinity;
+          for (const occ of occupiedList) {
+            const d = distanceCm(device, cand, occ);
+            if (d < minD) minD = d;
+          }
+          if (minD > bestDist) { bestDist = minD; bestFirst = cand; }
+        }
+        chosen.push(bestFirst);
+        chosenKeys.add(`${bestFirst.row}-${bestFirst.col}`);
+      }
+      while (chosen.length < targetN) {
+        let bestCand = null;
+        let bestScore = -1;
+        for (const cand of allEmpty) {
+          const k = `${cand.row}-${cand.col}`;
+          if (chosenKeys.has(k)) continue;
+          let minD = Infinity;
+          for (const p of chosen) {
+            const d = distanceCm(device, cand, p);
+            if (d < minD) minD = d;
+          }
+          for (const occ of occupiedList) {
+            const d = distanceCm(device, cand, occ) * 0.92;
+            if (d < minD) minD = d;
+          }
+          // Tie-breaker: prefer staggered parity for better airflow
+          const score = minD + (((cand.row + cand.col) % 2 === 0) ? 0.01 : 0);
+          if (score > bestScore) { bestScore = score; bestCand = cand; }
+        }
+        if (!bestCand) break;
+        chosen.push(bestCand);
+        chosenKeys.add(`${bestCand.row}-${bestCand.col}`);
+      }
+      return chosen;
     }
 
+    let best = solveWithSpacing(targetPlantCm, targetRowCm, 1.0);
     let finalHoles = best.holes;
-    if (desiredQty && desiredQty > 0 && desiredQty < finalHoles.length) {
-      finalHoles = [...finalHoles].sort((a, b) => a.col - b.col || a.row - b.row).slice(0, desiredQty);
+    let strategyName = best.name;
+    let autoAdjustedForQty = false;
+    let effectivePlantCm = targetPlantCm;
+    let effectiveRowCm = targetRowCm;
+
+    if (desiredQty && desiredQty > 0) {
+      if (desiredQty <= best.holes.length) {
+        // Evenly select desiredQty holes across the valid lattice
+        finalHoles = pickMaxMinDispersed(desiredQty, []);
+        // Keep lattice order if all selected from best.holes is wider
+        const latticeSub = [...best.holes].sort((a, b) => a.col - b.col || a.row - b.row);
+        const step = latticeSub.length / desiredQty;
+        const evenLattice = [];
+        const used = new Set();
+        for (let i = 0; i < desiredQty; i++) {
+          let idx = Math.min(latticeSub.length - 1, Math.floor(i * step));
+          while (used.has(idx) && idx < latticeSub.length - 1) idx++;
+          used.add(idx);
+          evenLattice.push(latticeSub[idx]);
+        }
+        finalHoles = evenLattice;
+      } else if (allEmpty.length > best.holes.length) {
+        // GUARANTEE: Automatically find the widest spacing that fits ALL desiredQty (up to allEmpty.length)!
+        const goalN = Math.min(desiredQty, allEmpty.length);
+        let lo = 0.15, hi = 1.0;
+        let bestFit = null;
+        for (let iter = 0; iter < 12; iter++) {
+          const mid = (lo + hi) / 2;
+          const tryP = Math.max(1, targetPlantCm * mid);
+          const tryR = Math.max(1, targetRowCm * mid);
+          const res = solveWithSpacing(tryP, tryR, Math.min(1.0, mid));
+          if (res.holes.length >= goalN) {
+            bestFit = { res, sx: tryP, sy: tryR };
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        if (bestFit && bestFit.res.holes.length >= goalN) {
+          const candHoles = bestFit.res.holes;
+          if (candHoles.length > goalN) {
+            const sortedCand = [...candHoles].sort((a, b) => a.col - b.col || a.row - b.row);
+            const step = sortedCand.length / goalN;
+            finalHoles = [];
+            const used = new Set();
+            for (let i = 0; i < goalN; i++) {
+              let idx = Math.min(sortedCand.length - 1, Math.floor(i * step));
+              while (used.has(idx) && idx < sortedCand.length - 1) idx++;
+              used.add(idx);
+              finalHoles.push(sortedCand[idx]);
+            }
+          } else {
+            finalHoles = candHoles;
+          }
+          effectivePlantCm = Math.round(bestFit.sx * 10) / 10;
+          effectiveRowCm = Math.round(bestFit.sy * 10) / 10;
+        } else {
+          // Exact Max-Min Dispersion fallback guarantees ALL goalN holes are placed evenly!
+          finalHoles = pickMaxMinDispersed(goalN, best.holes);
+        }
+        autoAdjustedForQty = true;
+        strategyName = `希望${goalN}株 均等最適配置（最大間隔を自動算出）`;
+      }
     }
 
     let actualMinDist = null, actualMinDx = null, actualMinDy = null;
@@ -405,13 +524,16 @@
       }
     }
 
-    const colSkip = Math.max(1, Math.ceil((targetPlantCm - 0.4) / Math.max(1, device.pitch_x_cm)));
-    const rowSkip = Math.max(1, Math.ceil((targetRowCm - 0.4) / Math.max(1, device.pitch_y_cm)));
+    const colSkip = Math.max(1, Math.ceil((effectivePlantCm - 0.4) / Math.max(1, device.pitch_x_cm)));
+    const rowSkip = Math.max(1, Math.ceil((effectiveRowCm - 0.4) / Math.max(1, device.pitch_y_cm)));
 
     return {
-      strategyName: best.name,
+      strategyName,
       holes: finalHoles,
-      maxPossible: best.holes.length,
+      maxPossible: Math.max(best.holes.length, finalHoles.length),
+      emptyTotal: allEmpty.length,
+      autoAdjustedForQty,
+      standardMaxPossible: best.holes.length,
       targetPlantSpacingCm: targetPlantCm,
       targetRowSpacingCm: targetRowCm,
       actualMinDistCm: actualMinDist ? Math.round(actualMinDist * 10) / 10 : null,
@@ -422,63 +544,98 @@
     };
   }
 
-  function computeEmptyMaxCount(device, crop) {
-    const rec = getRecommendedSpacing(crop, 'standard');
-    const effX = Math.max(1, rec.plantSpacingCm - 0.4);
-    const effY = Math.max(1, rec.rowSpacingCm - 0.4);
-    const all = [];
-    for (let r = 0; r < device.rows; r++) {
-      for (let c = 0; c < device.cols; c++) all.push({ row: r, col: c });
+  // 論文・公設試データに基づく有効積算温度（GDD）＋光環境補正による高精度スケジュール算出
+  const LIGHT_ENV_FACTORS = {
+    led_std:  { factor: 1.00, label: 'LED標準（16h）' },
+    led_high: { factor: 1.12, label: '強光LED・高DLI' },
+    weak:     { factor: 0.85, label: 'やや弱光・窓際' }
+  };
+
+  function getCropEffectiveDailyGdd(crop, roomTempC = 20, lightEnv = 'led_std') {
+    const baseT = crop?.base_temp_c != null ? Number(crop.base_temp_c) : 4.0;
+    const t = Math.max(10, Math.min(32, Number(roomTempC) || 20));
+    let rawEff = Math.max(2.5, t - baseT);
+    // High-temperature stress damping above crop upper optimum (e.g. cool-season lettuce/spinach > 24C)
+    const maxLim = crop?.temp_max_limit_c || 28;
+    if (t > maxLim - 3) {
+      const over = t - (maxLim - 3);
+      rawEff = rawEff * Math.max(0.75, 1 - over * 0.04);
     }
-    const ordered = [...all].sort((a, b) => ((a.row + a.col) % 2) - ((b.row + b.col) % 2) || a.row - b.row || a.col - b.col);
-    const placed = [];
-    for (const h of ordered) {
-      const p1 = holePositionCm(device, h.row, h.col);
-      const ok = placed.every(q => {
-        const p2 = holePositionCm(device, q.row, q.col);
-        const dx = Math.abs(p1.x - p2.x), dy = Math.abs(p1.y - p2.y);
-        return ((dx * dx) / (effX * effX) + (dy * dy) / (effY * effY)) >= 0.98;
-      });
-      if (ok) placed.push(h);
-    }
-    return placed.length;
+    const lf = (LIGHT_ENV_FACTORS[lightEnv] || LIGHT_ENV_FACTORS.led_std).factor;
+    return { baseT, roomTempC: t, lightEnv, lightFactor: lf, effDaily: rawEff * lf };
   }
 
-  // 育苗移植（播種箱 → 深さのある育苗箱へ移し替え）の日数目安：
-  // ウレタン底から主根・側根が出て、子葉の間から本葉が顔を出す（本葉0.5〜1枚期）タイミング
-  function getNurseryTransplantDays(crop) {
+  function getNurseryTransplantDays(crop, roomTempC = 20, lightEnv = 'led_std') {
     const daysSeedling = crop?.days_seedling || 0;
-    if (daysSeedling <= 0) return 0; // マイクログリーン等の直まき品目
+    if (daysSeedling <= 0) return 0;
+    const g = getCropEffectiveDailyGdd(crop, roomTempC, lightEnv);
+    if (crop.gdd_nursery_transplant > 0) {
+      return Math.max(4, Math.round(crop.gdd_nursery_transplant / g.effDaily));
+    }
     const [germMin, germMax] = parseRange(crop.days_germination);
     const germAvg = germMax > 0 ? (germMin + germMax) / 2 : 3;
-    const fam = crop.family || '';
-    let afterGerm = 6.5; // キク科（レタス類）等：発芽約3日 + 6.5日 ≒ 約10日
-    if (fam.includes('アブラナ科')) afterGerm = 4.5; // 小松菜・水菜等：初期生育が早い（約7〜8日）
-    else if (fam.includes('ヒユ科')) afterGerm = 4.5; // ほうれん草等：直根が早く伸びる（約10日）
-    else if (fam.includes('シソ科')) afterGerm = 6.5; // バジル等（約11〜12日）
-    else if (fam.includes('セリ科')) afterGerm = 5.5; // パクチー・パセリ等（約14〜16日）
-    else if (fam.includes('ナス科')) afterGerm = 7.5; // 矮性ミニトマト等（約13〜14日）
-    const est = Math.round(germAvg + afterGerm);
-    const minDays = Math.min(daysSeedling - 3, Math.max(5, Math.round(daysSeedling * 0.45)));
-    const maxDays = Math.max(minDays, Math.min(daysSeedling - 3, Math.round(daysSeedling * 0.7)));
-    return Math.max(minDays, Math.min(maxDays, est));
+    return Math.max(5, Math.min(daysSeedling - 3, Math.round(germAvg + 5.5)));
   }
 
-  function calculateSchedule(crop, baseDate, dateType) {
-    const daysSeedling = crop.days_seedling || 0;
-    const daysNursery = getNurseryTransplantDays(crop);
-    const daysGrowAvg = Math.round((crop.days_transplant_to_harvest_min + crop.days_transplant_to_harvest_max) / 2);
-    const transplantDate = dateType === 'transplant' ? baseDate : addDays(baseDate, daysSeedling);
-    const sowDate = dateType === 'transplant' ? addDays(baseDate, -daysSeedling) : baseDate;
+  function calculateSchedule(crop, baseDate, dateType, roomTempC = 20, lightEnv = 'led_std') {
+    const g = getCropEffectiveDailyGdd(crop, roomTempC, lightEnv);
+    const hasSeedling = (crop.days_seedling || 0) > 0;
+    let daysNursery = 0, daysSeedlingMin = 0, daysSeedlingMax = 0, daysSeedlingAvg = 0;
+
+    if (hasSeedling) {
+      daysNursery = getNurseryTransplantDays(crop, g.roomTempC, g.lightEnv);
+      if (crop.gdd_transplant_min > 0 && crop.gdd_transplant_max > 0) {
+        daysSeedlingMin = Math.max(daysNursery + 2, Math.round(crop.gdd_transplant_min / g.effDaily));
+        daysSeedlingMax = Math.max(daysSeedlingMin + 2, Math.round(crop.gdd_transplant_max / g.effDaily));
+        daysSeedlingAvg = Math.round((daysSeedlingMin + daysSeedlingMax) / 2);
+      } else {
+        daysSeedlingAvg = crop.days_seedling;
+        daysSeedlingMin = Math.max(daysNursery + 2, daysSeedlingAvg - 2);
+        daysSeedlingMax = daysSeedlingAvg + 2;
+      }
+    }
+
+    let daysGrowMin = crop.days_transplant_to_harvest_min || 20;
+    let daysGrowMax = crop.days_transplant_to_harvest_max || 30;
+    if (crop.gdd_harvest_min > 0 && crop.gdd_harvest_max > 0) {
+      daysGrowMin = Math.max(5, Math.round(crop.gdd_harvest_min / g.effDaily));
+      daysGrowMax = Math.max(daysGrowMin + 2, Math.round(crop.gdd_harvest_max / g.effDaily));
+    }
+    const daysGrowAvg = Math.round((daysGrowMin + daysGrowMax) / 2);
+
+    const transplantDate = dateType === 'transplant' ? baseDate : addDays(baseDate, daysSeedlingAvg);
+    const sowDate = dateType === 'transplant' ? addDays(baseDate, -daysSeedlingAvg) : baseDate;
     const seedlingStart = daysNursery > 0 ? addDays(sowDate, daysNursery) : sowDate;
+    const transplantDateMin = hasSeedling ? addDays(sowDate, daysSeedlingMin) : sowDate;
+    const transplantDateMax = hasSeedling ? addDays(sowDate, daysSeedlingMax) : sowDate;
+
     return {
       sowDate,
       seedlingStart,
       transplantDate,
+      transplantDateMin,
+      transplantDateMax,
       harvestDate: addDays(transplantDate, daysGrowAvg),
-      harvestDateMin: addDays(transplantDate, crop.days_transplant_to_harvest_min),
-      harvestDateMax: addDays(transplantDate, crop.days_transplant_to_harvest_max)
+      harvestDateMin: addDays(transplantDate, daysGrowMin),
+      harvestDateMax: addDays(transplantDate, daysGrowMax),
+      roomTempC: g.roomTempC,
+      lightEnv: g.lightEnv,
+      nurseryDays: daysNursery,
+      seedlingDaysMin: daysSeedlingMin,
+      seedlingDaysMax: daysSeedlingMax
     };
+  }
+
+  function estimateCurrentSeedlingNote(batch, crop) {
+    if (!batch || !crop || !crop.days_seedling) return '';
+    const today = todayISO();
+    if (today >= batch.transplantDate) return '';
+    const elapsed = Math.max(0, diffDays(batch.sowDate, today));
+    const total = Math.max(1, diffDays(batch.sowDate, batch.transplantDate));
+    const pct = Math.min(100, Math.round((elapsed / total) * 100));
+    const left = Math.max(0, diffDays(today, batch.transplantDate));
+    const targetLeaves = crop.transplant_leaves || '本葉2〜3枚';
+    return `育苗${elapsed}日目（進度約${pct}%・定植目標：${targetLeaves}まであと約${left}日）`;
   }
 
   function getBatchStage(batch) {
@@ -1228,6 +1385,8 @@
     const grower = (document.getElementById('layoutGrowerInput').value || profile.name || '担当者未設定').trim();
     const dateType = document.getElementById('layoutDateType').value;
     const baseDate = document.getElementById('layoutBaseDate').value || todayISO();
+    const roomTempC = parseFloat(document.getElementById('layoutRoomTempInput')?.value) || 20;
+    const lightEnv = document.getElementById('layoutLightEnvSelect')?.value || 'led_std';
 
     const placement = computeOptimalPlacement(
       dev, crop, mode, desiredQty,
@@ -1235,11 +1394,10 @@
       isNaN(customRow) ? null : customRow
     );
 
-    // Shortage Smart Solver（「20株植えたいのに18株しか入らない」解決プラン）
+    // Shortage Smart Solver（パネルの物理空き穴自体が希望株数より少ないときだけ複数段分散を提案）
     let shortagePlans = null;
     if (desiredQty && desiredQty > placement.holes.length) {
       const shortage = desiredQty - placement.holes.length;
-      // Plan A: Distribute remaining plants to other compatible tiers
       const otherDevs = getDevices()
         .filter(d => d.id !== dev.id)
         .map(d => ({ dev: d, ev: evaluateDeviceCompatibility(d, crop) }))
@@ -1260,23 +1418,7 @@
         }
       }
       const splitTotal = placement.holes.length + splitAlloc.reduce((s, x) => s + x.holes.length, 0);
-
-      // Plan B: Slightly tighten spacing on current tier so desiredQty fits on ONE tier
-      let tightPlan = null;
-      const minAllowPlant = Math.max(4, Math.round((crop.spacing_cm_min || 10) * 0.72));
-      const minAllowRow = Math.max(4, Math.round((crop.spacing_cm_min || 10) * 0.72));
-      for (let scale = 0.94; scale >= 0.65; scale -= 0.04) {
-        const tryP = Math.max(minAllowPlant, Math.round(placement.targetPlantSpacingCm * scale));
-        const tryR = Math.max(minAllowRow, Math.round(placement.targetRowSpacingCm * scale));
-        if (tryP === placement.targetPlantSpacingCm && tryR === placement.targetRowSpacingCm) continue;
-        const test = computeOptimalPlacement(dev, crop, 'custom', desiredQty, tryP, tryR);
-        if (test.holes.length >= desiredQty) {
-          tightPlan = { plantCm: tryP, rowCm: tryR, count: test.holes.length };
-          break;
-        }
-      }
-
-      shortagePlans = { desiredQty, shortage, splitAlloc, splitTotal, tightPlan };
+      shortagePlans = { desiredQty, shortage, splitAlloc, splitTotal, tightPlan: null };
     }
 
     currentProposal = {
@@ -1288,7 +1430,7 @@
       tankCompat: evaluateTankCompatibility(dev.id, crop),
       placement,
       shortagePlans,
-      sched: calculateSchedule(crop, baseDate, dateType)
+      sched: calculateSchedule(crop, baseDate, dateType, roomTempC, lightEnv)
     };
     renderPanelMap();
     renderProposalResult();
@@ -1363,15 +1505,16 @@
         <div class="check-list">
           <div class="check-row"><span class="badge ${compat.heightStatus === 'ok' ? 'badge-ok' : 'badge-warn'}">高さ</span><span>${compat.heightText}</span></div>
           <div class="check-row"><span class="badge badge-ok">株間×条間</span><span>
-            設定：<strong>株間(横) ${placement.targetPlantSpacingCm}cm × 条間(縦) ${placement.targetRowSpacingCm}cm</strong>
-            （横${Math.max(0, placement.colSkip - 1)}穴飛ばし・縦${Math.max(0, placement.rowSkip - 1)}行飛ばし目安）<br>
-            実配置：同列株間 <strong>${placement.actualPlantSpacingCm ?? '-'}cm</strong> ／ 列間条間 <strong>${placement.actualRowSpacingCm ?? '-'}cm</strong> ／ 最短斜め <strong>${placement.actualMinDistCm ?? '-'}cm</strong><br>
+            ${placement.autoAdjustedForQty ? `<strong style="color:var(--brand);">希望 ${placement.holes.length}株 を確保するため最大間隔を自動最適化しました</strong>（標準間隔だと最大${placement.standardMaxPossible}株・やや密植のため通風・早採り意識）<br>` : ''}
+            設定目安：株間 ${placement.targetPlantSpacingCm}cm × 条間 ${placement.targetRowSpacingCm}cm ／ 実配置：同列株間 <strong>${placement.actualPlantSpacingCm ?? '-'}cm</strong> ・ 列間条間 <strong>${placement.actualRowSpacingCm ?? '-'}cm</strong> ・ 最短距離 <strong>${placement.actualMinDistCm ?? '-'}cm</strong><br>
             対象穴：${holeLabelsPreview || '空きなし'}
           </span></div>
           <div class="check-row"><span class="badge ${tankCompat.status === 'ok' ? 'badge-ok' : tankCompat.status === 'warn' ? 'badge-warn' : 'badge-danger'}">タンク</span><span>${tankCompat.text}</span></div>
-          <div class="check-row"><span class="badge badge-info">4工程スケジュール</span><span>
-            ①播種 <strong>${formatJP(sched.sowDate)}</strong> → ②<strong style="color:#2B6380;">育苗移植 ${formatJP(sched.seedlingStart)}</strong>（播種から約${getNurseryTransplantDays(crop)}日・ウレタンから主根/側根が出て本葉が覗き始めたら育苗箱へ）<br>
-            → ③<strong style="color:var(--brand);">定植 ${formatJP(sched.transplantDate)}</strong>（播種から${crop.days_seedling}日・${crop.transplant_timing}） → ④収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（幅：${formatJP(sched.harvestDateMin)}〜${formatJP(sched.harvestDateMax)}／見込約${estWeightTotal.toLocaleString()}g）
+          <div class="check-row"><span class="badge badge-info">精密 定植・収穫予測</span><span>
+            ①播種 <strong>${formatJP(sched.sowDate)}</strong> → ②<strong style="color:#2B6380;">育苗移植 ${formatJP(sched.seedlingStart)}</strong>（播種から約${sched.nurseryDays ?? getNurseryTransplantDays(crop)}日・ウレタン底から主根/側根＆本葉出始め）<br>
+            → ③<strong style="color:var(--brand);">定植予測 ${formatJP(sched.transplantDate)}</strong>（<strong>予測幅 ${formatJP(sched.transplantDateMin || sched.transplantDate)}〜${formatJP(sched.transplantDateMax || sched.transplantDate)}</strong> ／ 目安：<strong>${crop.transplant_leaves || crop.transplant_timing}</strong>）<br>
+            → ④収穫予定 <strong>${formatJP(sched.harvestDate)}</strong>（幅：${formatJP(sched.harvestDateMin)}〜${formatJP(sched.harvestDateMax)}／見込約${estWeightTotal.toLocaleString()}g）<br>
+            <span class="muted-text" style="font-size:11px;">計算条件：室温 ${sched.roomTempC || 20}℃ ・ ${(LIGHT_ENV_FACTORS[sched.lightEnv] || LIGHT_ENV_FACTORS.led_std).label} ・ 基準温度 ${crop.base_temp_c ?? 4}℃${crop.gdd_transplant_min ? ` ・ 定植必要積算温度 ${crop.gdd_transplant_min}〜${crop.gdd_transplant_max}℃日` : ''}</span>
           </span></div>
         </div>
 
@@ -1513,7 +1656,10 @@
           const calNurseryUrl = buildGoogleCalendarUrl(`【育苗移植】${crop.name}（${b.holes.length}株・${b.grower}）`, b.seedlingStart, `播種箱→深さのある育苗箱へ移し替え\n担当：${b.grower}\n播種日：${b.sowDate}`);
           const calHarvUrl = buildGoogleCalendarUrl(`【収穫】${crop.name}（${b.holes.length}株・${b.grower}）`, b.harvestDate, `装置：${dev.name}\n担当：${b.grower}`);
           const calTransUrl = buildGoogleCalendarUrl(`【定植】${crop.name}（${b.holes.length}株・${b.grower}）`, b.transplantDate, `育苗箱→${dev.name}へ定植\n担当：${b.grower}\n目安：${crop.transplant_timing}`);
-          const nurseryDays = getNurseryTransplantDays(crop);
+          const nurseryDays = b.nurseryDays ?? getNurseryTransplantDays(crop, b.roomTempC || 20, b.lightEnv || 'led_std');
+          const seedNote = estimateCurrentSeedlingNote(b, crop);
+          const transRange = (b.transplantDateMin && b.transplantDateMax && b.transplantDateMin !== b.transplantDateMax)
+            ? `（幅 ${formatJP(b.transplantDateMin)}〜${formatJP(b.transplantDateMax)}）` : '';
           return `
             <div class="row-card" style="display:block;">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -1527,11 +1673,12 @@
               <div class="detail-grid" style="grid-template-columns:repeat(4,1fr); margin:10px 0 8px;">
                 <div class="detail-cell"><span>①播種日</span><strong>${formatJP(b.sowDate)}</strong></div>
                 <div class="detail-cell"><span>②育苗移植</span><strong style="color:#2B6380;">${nurseryDays > 0 ? formatJP(b.seedlingStart) : '直まき'}</strong></div>
-                <div class="detail-cell"><span>③定植日</span><strong>${formatJP(b.transplantDate)}</strong></div>
+                <div class="detail-cell"><span>③定植予測</span><strong>${formatJP(b.transplantDate)}</strong></div>
                 <div class="detail-cell"><span>④収穫予定</span><strong style="color:var(--brand);">${formatJP(b.harvestDate)}</strong></div>
               </div>
               <div class="muted-text" style="font-size:11px; margin-bottom:8px;">
-                ${nurseryDays > 0 ? `育苗移植の目安：播種から約${nurseryDays}日後（ウレタン底から主根・側根が出て、子葉の間から本葉が覗き始めた頃） ／ ` : ''}定植の目安：${crop.transplant_timing}
+                定植予測${transRange}：<strong>${crop.transplant_leaves || crop.transplant_timing}</strong>（室温${b.roomTempC || 20}℃・基準温度${crop.base_temp_c ?? 4}℃換算）
+                ${seedNote ? `<br><strong style="color:var(--brand);">${seedNote}</strong>` : ''}
               </div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
                 ${nurseryDays > 0 ? `<a class="btn btn-secondary btn-sm" href="${calNurseryUrl}" target="_blank" rel="noopener">育苗移植をカレンダー登録</a>` : ''}
@@ -1558,155 +1705,6 @@
           </div>
         `).join('')
       : `<div class="empty-state">収穫完了を押すと、ここに販売・収量実績が自動記録されます。</div>`;
-  }
-
-  // ---------- Render: CROP CATALOG ----------
-  function renderDbFilters() {
-    const all = getAllCrops();
-    const filters = [
-      { id: 'all', label: `すべて (${all.length})` },
-      { id: 'aero_fit', label: '1段目噴霧22cm◎' },
-      { id: 'nft_fit', label: '2-3段目NFT25cm◎' },
-      { id: 'lettuce', label: 'レタス品種' },
-      { id: 'leaf', label: '定番・西洋・伝統葉菜' },
-      { id: 'herb', label: 'ハーブ・食用花' },
-      { id: 'mini_fruit_root', label: 'いちご・ミニトマト・ラディッシュ' },
-      { id: 'micro', label: 'マイクログリーン' }
-    ];
-    document.getElementById('dbTitleHeading').textContent = `栽培できる野菜図鑑（${all.length}品目）`;
-    document.getElementById('dbFilterChips').innerHTML = filters.map(f => `
-      <button class="filter-chip ${dbFilter === f.id ? 'active' : ''}" data-db-filter="${f.id}">${f.label}</button>
-    `).join('');
-  }
-
-  function renderCropGrid() {
-    const all = getAllCrops();
-    const rawQ = (document.getElementById('dbSearchInput').value || '').trim();
-    const sortBy = document.getElementById('dbSortSelect')?.value || 'recommended';
-    document.getElementById('dbSearchClearBtn')?.classList.toggle('visible', rawQ.length > 0);
-
-    const aeroDev = getDevices().find(d => d.type === 'aeroponic') || DEFAULT_DEVICES[0];
-    const nftDev = getDevices().find(d => d.type === 'nft') || DEFAULT_DEVICES[1];
-
-    const list = all.filter(c => {
-      if (dbFilter === 'aero_fit') {
-        const ev = evaluateDeviceCompatibility(aeroDev, c);
-        if (ev.suit !== '◎' || ev.heightStatus !== 'ok') return false;
-      } else if (dbFilter === 'nft_fit') {
-        const ev = evaluateDeviceCompatibility(nftDev, c);
-        if (ev.suit !== '◎' || ev.heightStatus !== 'ok') return false;
-      } else if (dbFilter === 'lettuce') {
-        if (c.category !== 'レタス類（系統・主要品種）') return false;
-      } else if (dbFilter === 'leaf') {
-        if (!['指定野菜（15品目）', '特定野菜（34品目）', '指定・特定野菜の主要亜種', '伝統野菜・季節葉菜', '葉菜類（西洋・中国・その他）'].includes(c.category) || c.id === 'tokutei_strawberry') return false;
-      } else if (dbFilter === 'herb') {
-        if (c.category !== 'ハーブ類') return false;
-      } else if (dbFilter === 'mini_fruit_root') {
-        if (!['tokutei_strawberry', 'fruit_micro_tomato', 'root_radish'].includes(c.id)) return false;
-      } else if (dbFilter === 'micro') {
-        if (c.category !== 'マイクログリーン・スプラウト') return false;
-      }
-      return matchesCropSearch(c, rawQ);
-    });
-
-    if (sortBy === 'fast') {
-      list.sort((a, b) => (a.days_total_min || 999) - (b.days_total_min || 999));
-    } else if (sortBy === 'short') {
-      list.sort((a, b) => (a.height_cm_max || 999) - (b.height_cm_max || 999));
-    } else if (sortBy === 'kana') {
-      list.sort((a, b) => (a.kana || a.name).localeCompare(b.kana || b.name, 'ja'));
-    }
-
-    document.getElementById('dbResultCount').textContent = `${list.length}件表示 / 全${all.length}品目`;
-    if (list.length === 0) {
-      document.getElementById('cropCardGrid').innerHTML = `<div class="empty-state" style="grid-column:1/-1;">「${rawQ}」に一致する野菜が見つかりませんでした。別の表記（例：レタス、小松菜、バジル等）を試してみてください。</div>`;
-      return;
-    }
-
-    document.getElementById('cropCardGrid').innerHTML = list.map(c => {
-      const evAero = evaluateDeviceCompatibility(aeroDev, c);
-      const evNft = evaluateDeviceCompatibility(nftDev, c);
-      const rec = getRecommendedSpacing(c, 'standard');
-      const totalAvg = Math.round(((c.days_total_min || 35) + (c.days_total_max || 45)) / 2);
-      return `
-        <article class="crop-card" data-open-crop="${c.id}">
-          <div class="crop-card-header">
-            <div>
-              <div class="crop-card-cat">${c.category}${c.isCustom ? '（追加品種）' : ''}</div>
-              <div class="crop-card-name">${c.name}</div>
-              ${c.seed_maker_examples ? `<div class="crop-card-maker">${c.seed_maker_examples}</div>` : ''}
-            </div>
-          </div>
-          <div class="crop-meta-4">
-            <div><span>草丈</span><strong>${c.height_cm_min}〜${c.height_cm_max}cm</strong></div>
-            <div><span>播種→移植</span><strong>${getNurseryTransplantDays(c) ? `約${getNurseryTransplantDays(c)}日` : '直まき'}</strong></div>
-            <div><span>播種→定植</span><strong>${c.days_seedling ? `約${c.days_seedling}日` : '直まき'}</strong></div>
-            <div><span>播種→収穫</span><strong>約${totalAvg}日</strong></div>
-          </div>
-          <div class="crop-card-foot">
-            <div class="fit-pills">
-              <span class="fit-pill ${evAero.heightStatus === 'ok' ? '' : 'warn'}">噴霧 ${c.aeroponic_suitability}${evAero.heightStatus === 'ok' ? '' : ' 早採'}</span>
-              <span class="fit-pill ${evNft.heightStatus === 'ok' ? '' : 'warn'}">NFT ${c.nft_suitability}${evNft.heightStatus === 'ok' ? '' : ' 早採'}</span>
-            </div>
-            <span>${c.tank_group.split('_')[0]}</span>
-          </div>
-        </article>
-      `;
-    }).join('');
-  }
-
-  function openCropDetailModal(cropId) {
-    const c = getCropById(cropId);
-    if (!c) return;
-    const fitRows = getDevices().map(d => {
-      const ev = evaluateDeviceCompatibility(d, c);
-      const maxCnt = computeEmptyMaxCount(d, c);
-      return `
-        <div style="font-size:12.5px; margin-bottom:4px;">
-          <strong>${d.short_name}（高${d.height_limit_cm}cm）：</strong> 適性 <strong>${ev.suit}</strong> ／ 最大約 <strong>${maxCnt}株</strong> ／
-          <span style="color:${ev.heightStatus === 'ok' ? 'var(--brand)' : 'var(--accent-warn)'};">
-            ${ev.heightStatus === 'ok' ? '高さOK' : (isPinchableHerb(c) ? '早採り・摘芯で管理' : '早採り・若採り推奨')}
-          </span>
-        </div>
-      `;
-    }).join('');
-
-    openModal(c.category, c.name, `
-      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
-        <span class="badge badge-neutral">${c.official_class}</span>
-        <span class="badge badge-neutral">${c.family}</span>
-        <span class="badge badge-info">${c.tank_group}</span>
-      </div>
-      <div class="card card-muted" style="padding:11px 12px; margin-bottom:12px;">
-        <div style="font-size:12px; font-weight:700; margin-bottom:6px;">3段ラックでの適合チェック（標準株間）</div>
-        ${fitRows}
-      </div>
-      <div class="detail-grid">
-        <div class="detail-cell"><span>草丈 / 株張り</span><strong>${c.height_cm_min}〜${c.height_cm_max}cm / 約${c.canopy_diameter_cm}cm</strong></div>
-        <div class="detail-cell"><span>必要株間</span><strong>${c.spacing_cm_min}〜${c.spacing_cm_max}cm</strong></div>
-        <div class="detail-cell"><span>育苗 / 定植〜収穫</span><strong>${c.days_seedling}日 / ${c.days_transplant_to_harvest_min}〜${c.days_transplant_to_harvest_max}日</strong></div>
-        <div class="detail-cell"><span>1株収穫目安</span><strong>${c.harvest_weight_g}g（${c.harvest_type}）</strong></div>
-        <div class="detail-cell"><span>生育適温 / 適正水温</span><strong>${c.temp_growth_c}℃ / ${c.water_temp_c}℃</strong></div>
-        <div class="detail-cell"><span>生育期EC / 適正pH</span><strong>${c.ec_growth_ms} mS/cm / ${c.ph_range}</strong></div>
-        <div class="detail-cell"><span>推奨光量 / 照射時間</span><strong>${c.light_ppfd} PPFD / ${c.light_hours}h</strong></div>
-        <div class="detail-cell"><span>1穴播種数 / 光特性</span><strong>${c.seeds_per_hole}（${c.seed_light_type}）</strong></div>
-      </div>
-      <div style="font-size:12.5px; display:flex; flex-direction:column; gap:8px; margin:12px 0;">
-        <div><strong>配置・管理メモ：</strong>${c.system_notes}</div>
-        <div><strong>育て方のコツ：</strong>${c.cultivation_tips}</div>
-        <div><strong>定植タイミング：</strong>${c.transplant_timing}</div>
-        <div><strong>収穫サイン：</strong>${c.harvest_sign}</div>
-        <div><strong>よくあるトラブル：</strong>${c.common_issues}</div>
-        <div><strong>日長・湿度：</strong>${c.photoperiod_type} ／ 湿度 ${c.humidity_pct}%</div>
-        <div><strong>保存・日持ち：</strong>${c.storage_and_shelf_life}</div>
-        <div><strong>加工・販売ポイント：</strong>${c.nutrition_and_sales_tip}</div>
-      </div>
-      <div style="display:flex; flex-direction:column; gap:8px;">
-        <button class="btn btn-primary btn-block" data-try-crop-modal="${c.id}">この作物で最適配置を試す</button>
-        <button class="btn btn-soft btn-block" data-consult-crop-modal="${c.id}">この野菜の病害虫・欠乏症を相談する</button>
-        ${c.isCustom ? `<button class="btn btn-danger-soft btn-block" data-delete-custom-crop="${c.id}">この追加品種を削除</button>` : ''}
-      </div>
-    `);
   }
 
   // ---------- Render: ADVICE & NUTRIENT CHECK + LOGS ----------
@@ -3034,7 +3032,9 @@
     document.getElementById('confirmSingleHoleBtn').addEventListener('click', () => {
       const crop = getCropById(document.getElementById('singleHoleCrop').value);
       const grower = (document.getElementById('singleHoleGrower').value || '担当者').trim();
-      const sched = calculateSchedule(crop, document.getElementById('singleHoleDate').value || todayISO(), document.getElementById('singleHoleDateType').value);
+      const rt = parseFloat(document.getElementById('layoutRoomTempInput')?.value) || 20;
+      const le = document.getElementById('layoutLightEnvSelect')?.value || 'led_std';
+      const sched = calculateSchedule(crop, document.getElementById('singleHoleDate').value || todayISO(), document.getElementById('singleHoleDateType').value, rt, le);
       state.batches.push({
         id: 'batch_' + Date.now(), deviceId: dev.id, cropId: crop.id, grower,
         color: BATCH_COLORS[state.batches.length % BATCH_COLORS.length], ...sched, holes: [{ row, col }]
@@ -3052,6 +3052,10 @@
     if (!crop || !dev) return;
     const stage = getBatchStage(b);
     const estG = b.holes.length * avgWeightG(crop);
+    const seedNote = estimateCurrentSeedlingNote(b, crop);
+    const nurDays = b.nurseryDays ?? getNurseryTransplantDays(crop, b.roomTempC || 20, b.lightEnv || 'led_std');
+    const transRangeTxt = (b.transplantDateMin && b.transplantDateMax)
+      ? `（幅 ${formatJP(b.transplantDateMin)}〜${formatJP(b.transplantDateMax)}）` : '';
 
     openModal(dev.name, crop.name, `
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
@@ -3062,12 +3066,14 @@
       </div>
       <div class="detail-grid">
         <div class="detail-cell"><span>①播種日（播種箱）</span><strong>${formatFullJP(b.sowDate)}</strong></div>
-        <div class="detail-cell"><span>②育苗移植（育苗箱へ）</span><strong style="color:#2B6380;">${getNurseryTransplantDays(crop) > 0 ? `${formatFullJP(b.seedlingStart)}（播種+${getNurseryTransplantDays(crop)}日）` : '直まき・移植不要'}</strong></div>
-        <div class="detail-cell"><span>③定植日（パネルへ）</span><strong>${formatFullJP(b.transplantDate)}（播種+${crop.days_seedling || 0}日）</strong></div>
+        <div class="detail-cell"><span>②育苗移植（育苗箱へ）</span><strong style="color:#2B6380;">${nurDays > 0 ? `${formatFullJP(b.seedlingStart)}（播種+${nurDays}日）` : '直まき・移植不要'}</strong></div>
+        <div class="detail-cell"><span>③定植予測（パネルへ）</span><strong>${formatFullJP(b.transplantDate)} ${transRangeTxt}</strong></div>
         <div class="detail-cell"><span>④収穫予定日</span><strong style="color:var(--brand);">${formatFullJP(b.harvestDate)}</strong></div>
-        <div class="detail-cell"><span>見込収量</span><strong>約${estG.toLocaleString()}g（${b.holes.length}株）</strong></div>
-        <div class="detail-cell"><span>適正EC / pH</span><strong>${crop.ec_growth_ms} / ${crop.ph_range}</strong></div>
+        <div class="detail-cell"><span>定植サイン / 室温条件</span><strong>${crop.transplant_leaves || '本葉2〜3枚'} / ${b.roomTempC || 20}℃</strong></div>
+        <div class="detail-cell"><span>見込収量 / 適正EC</span><strong>約${estG.toLocaleString()}g / ${crop.ec_growth_ms}</strong></div>
       </div>
+      ${seedNote ? `<div class="muted-text" style="font-size:12px; font-weight:600; color:var(--brand); margin:6px 0;">🌱 ${seedNote}</div>` : ''}
+      ${crop.research_ref ? `<div class="muted-text" style="font-size:11px; margin-bottom:6px;">予測根拠：${crop.research_ref}</div>` : ''}
       <div class="proposal-box" style="margin:10px 0;">
         <div style="font-size:12px; font-weight:700; color:var(--brand); margin-bottom:4px;">今のステージのアドバイス</div>
         <div style="font-size:12.5px;">${crop.stage_advice[stage.key] || crop.stage_advice.growing}</div>
@@ -3079,12 +3085,12 @@
           <button class="btn btn-primary btn-block" data-harvest-batch="${b.id}">このバッチ全${b.holes.length}株を収穫完了・次サイクルへ</button>
           ${focusHole && b.holes.length > 1 ? `<button class="btn btn-soft btn-block" id="removeSingleHoleBtn">この1穴（${holeCoordLabel(focusHole.row, focusHole.col)}）だけ収穫して空ける</button>` : ''}
           <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary btn-block" data-open-crop-from-modal="${crop.id}">作物図鑑</button>
+            <button class="btn btn-secondary btn-block" data-consult-crop-modal="${crop.id}">この野菜を相談</button>
             <button class="btn btn-danger-soft btn-block" data-delete-batch="${b.id}">削除</button>
           </div>
         ` : `
           <div class="lock-notice">🔒 ${b.grower} さんの栽培データです（収穫完了・削除は本人または管理者のみ操作できます）</div>
-          <button class="btn btn-secondary btn-block" data-open-crop-from-modal="${crop.id}">作物図鑑を見る</button>
+          <button class="btn btn-secondary btn-block" data-consult-crop-modal="${crop.id}">この野菜の相談・管理を見る</button>
         `}
       </div>
     `);
@@ -3700,8 +3706,6 @@ function addEventOnce_(cal, title, dateStr) {
     populateLayoutCropSelect(document.getElementById('cropSearchInput').value);
     renderProposalResult();
     renderSchedule();
-    renderDbFilters();
-    renderCropGrid();
     populateAdviceSelectors();
     renderSymptomGrid();
     renderNutrientLogs();
@@ -3748,11 +3752,6 @@ function addEventOnce_(cal, title, dateStr) {
       document.getElementById('cropSearchInput').value = '';
       populateLayoutCropSelect('');
     });
-    document.getElementById('dbSearchClearBtn').addEventListener('click', () => {
-      document.getElementById('dbSearchInput').value = '';
-      renderCropGrid();
-    });
-    document.getElementById('dbSortSelect').addEventListener('change', renderCropGrid);
     document.getElementById('syncStatusPill').addEventListener('click', () => {
       const ac = getActiveConfig();
       if (ac.gasUrl && !window.SuikoCloud?.isConnected()) {
@@ -3795,7 +3794,6 @@ function addEventOnce_(cal, title, dateStr) {
       showToast('選択中の段を空にしました');
     });
 
-    document.getElementById('dbSearchInput').addEventListener('input', renderCropGrid);
     document.getElementById('adviceCropSearchInput').addEventListener('input', (e) => {
       populateAdviceSelectors(e.target.value);
       renderSymptomGrid();
@@ -3993,24 +3991,6 @@ function addEventOnce_(cal, title, dateStr) {
       }
 
       if (e.target.id === 'closeAfterHarvestBtn') { closeModal(); return; }
-
-      const openCropFromModal = e.target.closest('[data-open-crop-from-modal]');
-      if (openCropFromModal) { openCropDetailModal(openCropFromModal.dataset.openCropFromModal); return; }
-
-      const cropCard = e.target.closest('[data-open-crop]');
-      if (cropCard) { openCropDetailModal(cropCard.dataset.openCrop); return; }
-
-      const dbChip = e.target.closest('[data-db-filter]');
-      if (dbChip) { dbFilter = dbChip.dataset.dbFilter; renderDbFilters(); renderCropGrid(); return; }
-
-      const dbKw = e.target.closest('[data-db-kw]');
-      if (dbKw) {
-        document.getElementById('dbSearchInput').value = dbKw.dataset.dbKw;
-        dbFilter = 'all';
-        renderDbFilters();
-        renderCropGrid();
-        return;
-      }
 
       const pickLayout = e.target.closest('[data-pick-layout-crop]');
       if (pickLayout) {
